@@ -8,8 +8,6 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 
 > [!WARNING]
 > **Alpha version.** The card works and is tested, but it is still young: options and behavior may change between releases, and there may be bugs. Feedback and [issue reports](https://github.com/ZioPaolo/sparkline-entities-card/issues) are very welcome.
->
-> The card's own texts are currently in **Italian**; multi-language support (starting with English) is planned. Sensor values, relative times and numbers already follow your Home Assistant language.
 
 <!-- Screenshot coming soon: ![Sparkline Entities Card](images/screenshot.png) -->
 
@@ -24,6 +22,7 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 - Visual editor based on Home Assistant's built-in form (`getConfigForm`), with drag-and-drop reordering
 - Theme aware: uses Home Assistant theme variables and colors
 - Keyboard accessible: rows can be focused with Tab and opened with Enter/Space
+- Multi-language: English, Italian, German, French, Spanish, Dutch (see [Translations](#translations))
 
 ## Installation
 
@@ -96,6 +95,31 @@ Numeric entities from the `sensor`, `input_number` and `number` domains are supp
 The card subscribes to Home Assistant's `history/stream` WebSocket command — the same mechanism used by the built-in history graphs. Home Assistant first sends the history of the selected period, then pushes every new value as it happens. There is a single subscription per card; it is closed when the card leaves the page and re-created automatically after a reconnection.
 
 Graphs are drawn as lightweight inline SVG. Minimum and maximum are computed on the full data, not on the averaged points.
+
+## Translations
+
+The card follows the language set in your Home Assistant user profile.
+
+| Language | Code | Status |
+| -------- | ---- | ------ |
+| English  | `en` | ✅ default, used when your language is not available |
+| Italian  | `it` | ✅ |
+| German   | `de` | 🔍 needs review by a native speaker |
+| French   | `fr` | 🔍 needs review by a native speaker |
+| Spanish  | `es` | 🔍 needs review by a native speaker |
+| Dutch    | `nl` | 🔍 needs review by a native speaker |
+
+Sensor values, relative times ("5 minutes ago") and numbers are formatted by Home Assistant and your browser, so they always follow your language. If your language is not translated yet, the common editor fields (title, hours, color, entities) still use Home Assistant's own translations.
+
+### Adding or improving a language
+
+All texts are in the `SPARKLINE_TRANSLATIONS` table near the top of `sparkline-entities-card.js`.
+
+1. Copy the `en` block and name it with your language code as used by Home Assistant (for example `pt` or `pt-br`).
+2. Translate the values. Keep `{entity}` and the YAML snippets (`'entities'`, `'- entity: sensor.xxx'`, `'hide_extremes: true'`) unchanged.
+3. Open a pull request. The tests check that every language has all the keys.
+
+Corrections to the existing translations are very welcome too.
 
 ## Compatibility
 
