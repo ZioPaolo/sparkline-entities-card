@@ -15,6 +15,10 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 
 <sub>Screenshots rendered from the card's code with sample data.</sub>
 
+**In a real dashboard** — Italian interface, with color thresholds:
+
+![Sparkline Entities Card in a real Home Assistant dashboard](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/real-dashboard-it.png)
+
 ## Features
 
 - One row per entity: icon, name, last update, sparkline, current value
