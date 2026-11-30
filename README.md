@@ -9,7 +9,11 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 > [!WARNING]
 > **Alpha version.** The card works and is tested, but it is still young: options and behavior may change between releases, and there may be bugs. Feedback and [issue reports](https://github.com/ZioPaolo/sparkline-entities-card/issues) are very welcome.
 
-<!-- Screenshot coming soon: ![Sparkline Entities Card](images/screenshot.png) -->
+| Light theme | Dark theme |
+| --- | --- |
+| ![Sparkline Entities Card, light theme](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/screenshot-light.png) | ![Sparkline Entities Card, dark theme](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/screenshot-dark.png) |
+
+<sub>Screenshots rendered from the card's code with sample data.</sub>
 
 ## Features
 
