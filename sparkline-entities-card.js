@@ -14,6 +14,9 @@
  *       color: red              (optional)
  *   color: primary              (optional, color of all graphs)
  *   hide_extremes: true         (optional, hides minimum and maximum)
+ *   thresholds:                 (optional, colors by value; also per entity)
+ *     - from: 19
+ *       color: green
  *
  * History arrives through a "history/stream" subscription, the same mechanism
  * used by the built-in cards (subscribeHistoryStatesTimeWindow in the frontend):
@@ -58,6 +61,12 @@ const SPARKLINE_TRANSLATIONS = {
     field_name: "Name",
     field_icon: "Icon",
     field_color: "Graph color",
+    label_thresholds: "Color thresholds",
+    helper_thresholds: "From each value upwards, the graph and the current value take the threshold color",
+    field_thresholds: "Color thresholds",
+    field_from: "From",
+    field_threshold_color: "Color",
+    error_thresholds_list: "'thresholds' must be a list",
   },
   it: {
     card_description: "Lista di entità con un mini grafico dello storico recente per ogni voce",
@@ -80,6 +89,12 @@ const SPARKLINE_TRANSLATIONS = {
     field_name: "Nome",
     field_icon: "Icona",
     field_color: "Colore grafico",
+    label_thresholds: "Soglie di colore",
+    helper_thresholds: "Da ogni valore in su, il grafico e il valore attuale prendono il colore della soglia",
+    field_thresholds: "Soglie di colore",
+    field_from: "Da",
+    field_threshold_color: "Colore",
+    error_thresholds_list: "'thresholds' deve essere una lista",
   },
   de: {
     card_description: "Liste von Entitäten mit einem Mini-Diagramm des Verlaufs für jede Entität",
@@ -102,6 +117,12 @@ const SPARKLINE_TRANSLATIONS = {
     field_name: "Name",
     field_icon: "Symbol",
     field_color: "Diagrammfarbe",
+    label_thresholds: "Farbschwellen",
+    helper_thresholds: "Ab jedem Wert aufwärts übernehmen Diagramm und aktueller Wert die Farbe der Schwelle",
+    field_thresholds: "Farbschwellen",
+    field_from: "Ab",
+    field_threshold_color: "Farbe",
+    error_thresholds_list: "'thresholds' muss eine Liste sein",
   },
   es: {
     card_description: "Lista de entidades con un minigráfico del historial reciente de cada una",
@@ -124,6 +145,12 @@ const SPARKLINE_TRANSLATIONS = {
     field_name: "Nombre",
     field_icon: "Icono",
     field_color: "Color del gráfico",
+    label_thresholds: "Umbrales de color",
+    helper_thresholds: "Desde cada valor hacia arriba, el gráfico y el valor actual toman el color del umbral",
+    field_thresholds: "Umbrales de color",
+    field_from: "Desde",
+    field_threshold_color: "Color",
+    error_thresholds_list: "'thresholds' debe ser una lista",
   },
   fr: {
     card_description: "Liste d'entités avec un mini-graphique de l'historique récent pour chacune",
@@ -146,6 +173,12 @@ const SPARKLINE_TRANSLATIONS = {
     field_name: "Nom",
     field_icon: "Icône",
     field_color: "Couleur du graphique",
+    label_thresholds: "Seuils de couleur",
+    helper_thresholds: "À partir de chaque valeur, le graphique et la valeur actuelle prennent la couleur du seuil",
+    field_thresholds: "Seuils de couleur",
+    field_from: "À partir de",
+    field_threshold_color: "Couleur",
+    error_thresholds_list: "'thresholds' doit être une liste",
   },
   nl: {
     card_description: "Lijst met entiteiten met een minigrafiek van de recente geschiedenis per entiteit",
@@ -168,6 +201,12 @@ const SPARKLINE_TRANSLATIONS = {
     field_name: "Naam",
     field_icon: "Pictogram",
     field_color: "Grafiekkleur",
+    label_thresholds: "Kleurdrempels",
+    helper_thresholds: "Vanaf elke waarde nemen de grafiek en de huidige waarde de kleur van de drempel aan",
+    field_thresholds: "Kleurdrempels",
+    field_from: "Vanaf",
+    field_threshold_color: "Kleur",
+    error_thresholds_list: "'thresholds' moet een lijst zijn",
   },
 };
 
@@ -313,6 +352,40 @@ async function subscribeSparklineHistory(connection, entityIds, hours, callback)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Color thresholds                                                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Validated thresholds, sorted by "from" (ascending).
+ * Incomplete items (no numeric "from" or no "color") are skipped, so a half-filled
+ * item in the visual editor never breaks the card. With the same "from" twice,
+ * the later item wins. Returns [] when there are no usable thresholds.
+ */
+function sparklineThresholds(list, lang) {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list)) throw new Error(sparklineT("error_thresholds_list", lang));
+  const byFrom = new Map();
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const from = typeof item.from === "string" && item.from.trim() !== "" ? Number(item.from) : item.from;
+    if (typeof from !== "number" || !Number.isFinite(from)) continue;
+    if (typeof item.color !== "string" || !item.color.trim()) continue;
+    byFrom.set(from, { from, color: item.color.trim() });
+  }
+  return [...byFrom.values()].sort((a, b) => a.from - b.from);
+}
+
+/** Color of the threshold that applies to `value` ("from this value upwards"), or undefined. */
+function sparklineThresholdColor(thresholds, value) {
+  let color;
+  for (const t of thresholds) {
+    if (value >= t.from) color = t.color;
+    else break;
+  }
+  return color;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Visual editor (getConfigForm)                                      */
 /* ------------------------------------------------------------------ */
 
@@ -329,6 +402,18 @@ const SPARKLINE_HA_LABELS = {
 function sparklineConfigForm(lang = sparklineLanguage()) {
   const t = (key) => sparklineT(key, lang);
   const has = (key) => key in SPARKLINE_TRANSLATIONS.en;
+  // list of thresholds, used for the whole card and inside each entity
+  const thresholdSelector = {
+    object: {
+      multiple: true,
+      label_field: "from",
+      description_field: "color",
+      fields: {
+        from: { label: t("field_from"), required: true, selector: { number: { mode: "box", step: "any" } } },
+        color: { label: t("field_threshold_color"), required: true, selector: { ui_color: {} } },
+      },
+    },
+  };
   return {
     schema: [
       { name: "title", selector: { text: {} } },
@@ -342,6 +427,7 @@ function sparklineConfigForm(lang = sparklineLanguage()) {
         ],
       },
       { name: "hide_extremes", selector: { boolean: {} } },
+      { name: "thresholds", selector: thresholdSelector },
       {
         name: "entities",
         selector: {
@@ -358,6 +444,7 @@ function sparklineConfigForm(lang = sparklineLanguage()) {
               name: { label: t("field_name"), selector: { text: {} } },
               icon: { label: t("field_icon"), selector: { icon: {} } },
               color: { label: t("field_color"), selector: { ui_color: {} } },
+              thresholds: { label: t("field_thresholds"), selector: thresholdSelector },
             },
           },
         },
@@ -383,6 +470,10 @@ function sparklineConfigForm(lang = sparklineLanguage()) {
       if ("show_extremes" in config) {
         throw new Error(t("error_show_extremes"));
       }
+      const lists = [config.thresholds, ...(config.entities || []).map((e) => e && e.thresholds)];
+      if (lists.some((l) => l !== undefined && l !== null && !Array.isArray(l))) {
+        throw new Error(t("error_thresholds_list"));
+      }
     },
   };
 }
@@ -393,12 +484,18 @@ class SparklineEntitiesCard extends HTMLElement {
     if (!config || (config.entities !== undefined && !Array.isArray(config.entities))) {
       throw new Error(sparklineT("error_entities_list", lang));
     }
-    const entities = (config.entities || []).map((e) => (typeof e === "string" ? { entity: e } : e));
-    for (const e of entities) {
+    const rawEntities = (config.entities || []).map((e) => (typeof e === "string" ? { entity: e } : e));
+    for (const e of rawEntities) {
       if (!e || typeof e !== "object" || !e.entity) {
         throw new Error(sparklineT("error_entity_missing", lang));
       }
     }
+    const thresholds = sparklineThresholds(config.thresholds, lang);
+    // an entity's own thresholds replace the card's; an empty list means "not set"
+    const entities = rawEntities.map((e) => {
+      const own = sparklineThresholds(e.thresholds, lang);
+      return { ...e, thresholds: own.length ? own : thresholds };
+    });
     const hours = Number(config.hours);
     const newConfig = {
       title: config.title,
@@ -694,6 +791,7 @@ class SparklineEntitiesCard extends HTMLElement {
         r.name.textContent = r.cfg.name || r.cfg.entity;
         r.secondary.textContent = sparklineT("not_found", this._lang(), { entity: r.cfg.entity });
         r.value.textContent = "";
+        r.value.style.color = "";
         r.graph.innerHTML = "";
         if (r.extremes) r.extremes.innerHTML = "";
         continue;
@@ -710,9 +808,18 @@ class SparklineEntitiesCard extends HTMLElement {
       r.value.textContent = hass.formatEntityState
         ? hass.formatEntityState(st)
         : `${st.state} ${st.attributes.unit_of_measurement || ""}`.trim();
+      // the current value takes the color of its threshold (normal text color otherwise)
+      const current = typeof st.state === "string" && st.state.trim() !== "" ? Number(st.state) : NaN;
+      const valueColor = Number.isFinite(current) ? sparklineThresholdColor(r.cfg.thresholds, current) : undefined;
+      r.value.style.color = valueColor ? this._resolveColor(valueColor) : "";
 
       const pts = this._points(r.cfg.entity);
-      r.graph.innerHTML = this._sparkline(this._downsample(pts), r.idx, r.cfg.color || this._config.color);
+      r.graph.innerHTML = this._sparkline(
+        this._downsample(pts),
+        r.idx,
+        r.cfg.color || this._config.color,
+        r.cfg.thresholds
+      );
 
       // minimum and maximum come from the full data, not the averaged points
       const vals = pts.map((p) => p.v).filter(Number.isFinite);
@@ -744,10 +851,27 @@ class SparklineEntitiesCard extends HTMLElement {
     return `var(--${c}-color, ${c})`;
   }
 
-  _sparkline(points, idx, rawColor) {
+  /**
+   * Vertical color stops (offset 0 = top, 1 = bottom of the drawing) with hard
+   * transitions where a threshold crosses the graph. Without thresholds: one color.
+   */
+  _colorStops(thresholds, baseColor, valueAtY, yOfValue, H) {
+    const colorAt = (v) => this._resolveColor(sparklineThresholdColor(thresholds, v) || baseColor);
+    const stops = [[0, colorAt(valueAtY(0))]];
+    for (const t of [...thresholds].reverse()) {
+      const offset = yOfValue(t.from) / H;
+      if (offset <= 0 || offset >= 1) continue; // threshold outside the visible range
+      const below = thresholds.filter((x) => x.from < t.from);
+      const colorBelow = this._resolveColor(below.length ? below[below.length - 1].color : baseColor);
+      stops.push([offset, this._resolveColor(t.color)], [offset, colorBelow]);
+    }
+    stops.push([1, colorAt(valueAtY(H))]);
+    return stops;
+  }
+
+  _sparkline(points, idx, rawColor, thresholds = []) {
     const numeric = points.filter((p) => Number.isFinite(p.v));
     if (numeric.length < 2) return "";
-    const color = this._resolveColor(rawColor);
     const W = 100;
     const H = 44;
     const pad = 3;
@@ -761,7 +885,9 @@ class SparklineEntitiesCard extends HTMLElement {
       max = mid + 0.25;
     }
     const x = (t) => (((Math.min(Math.max(t, start), end) - start) / (end - start)) * W).toFixed(2);
-    const y = (v) => (pad + (1 - (v - min) / (max - min)) * (H - pad * 2)).toFixed(2);
+    const yNum = (v) => pad + (1 - (v - min) / (max - min)) * (H - pad * 2);
+    const y = (v) => yNum(v).toFixed(2);
+    const valueAtY = (py) => min + (1 - (py - pad) / (H - pad * 2)) * (max - min);
 
     // break the line where the sensor was unavailable
     const segments = [];
@@ -784,18 +910,31 @@ class SparklineEntitiesCard extends HTMLElement {
       area += `${d} L${x(seg[seg.length - 1].t)},${H} L${x(seg[0].t)},${H} Z `;
     }
     if (!line) return "";
-    const gid = `g${idx}`;
+
+    // Line and area share the same vertical color stops, in drawing coordinates
+    // (userSpaceOnUse), so each part of the line gets the color of its value.
+    // The area fades out downwards through a mask shaped like the area itself.
+    const stops = this._colorStops(thresholds, rawColor, valueAtY, yNum, H)
+      .map(([o, c]) => `<stop offset="${(o * 100).toFixed(3)}%" style="stop-color:${c}"/>`)
+      .join("");
+    const cid = `c${idx}`;
+    const fid = `f${idx}`;
+    const mid = `m${idx}`;
 
     return `
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
         <defs>
-          <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style="stop-color:${color};stop-opacity:0.35"/>
-            <stop offset="100%" style="stop-color:${color};stop-opacity:0"/>
+          <linearGradient id="${cid}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${H}">${stops}</linearGradient>
+          <linearGradient id="${fid}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" style="stop-color:#fff;stop-opacity:0.35"/>
+            <stop offset="100%" style="stop-color:#fff;stop-opacity:0"/>
           </linearGradient>
+          <mask id="${mid}" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}">
+            <path d="${area}" fill="url(#${fid})"/>
+          </mask>
         </defs>
-        <path d="${area}" fill="url(#${gid})" stroke="none"/>
-        <path d="${line}" fill="none" style="stroke:${color}" stroke-width="1.8"
+        <path d="${area}" fill="url(#${cid})" mask="url(#${mid})" stroke="none"/>
+        <path d="${line}" fill="none" stroke="url(#${cid})" stroke-width="1.8"
               stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
       </svg>`;
   }
