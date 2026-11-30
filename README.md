@@ -19,6 +19,7 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 
 - One row per entity: icon, name, last update, sparkline, current value
 - Optional minimum and maximum of the period next to each graph
+- Optional **color thresholds**: the graph and the current value change color with the value (e.g. blue when cold, green when comfortable, orange when warm)
 - **Live updates**: history is streamed from Home Assistant the same way the built-in history graphs do it — no polling, no missed values
 - Graph breaks where the sensor was unavailable
 - Large histories are averaged down to about 120 points per graph
@@ -82,6 +83,7 @@ entities:
 | `hours`         | number  | `24`      | Hours of history shown in the graphs (the editor allows 1–168)       |
 | `color`         | string  | `primary` | Graph color: a Home Assistant color name (`red`, `blue`, `primary`…) or any CSS color (`#ff9800`, `rgb(…)`) |
 | `hide_extremes` | boolean | `false`   | Hide the minimum and maximum next to the graphs                      |
+| `thresholds`    | list    |           | Color thresholds for all rows (see [Color thresholds](#color-thresholds)) |
 
 ### Entity options
 
@@ -91,8 +93,40 @@ entities:
 | `name`   | string | friendly name      | Name shown in the row           |
 | `icon`   | string | entity icon        | Icon, e.g. `mdi:sofa`           |
 | `color`  | string | card `color`       | Graph color for this row only   |
+| `thresholds` | list | card `thresholds` | Color thresholds for this row only; they replace the card's |
 
 Numeric entities from the `sensor`, `input_number` and `number` domains are supported.
+
+### Color thresholds
+
+Each threshold means "from this value upwards, use this color". The graph line changes color exactly where it crosses a threshold, and the current value takes the color of its threshold.
+
+```yaml
+type: custom:sparkline-entities-card
+title: Temperature
+thresholds:
+  - from: 0
+    color: blue
+  - from: 19
+    color: green
+  - from: 22
+    color: orange
+entities:
+  - entity: sensor.living_room_temperature
+  - entity: sensor.outdoor_temperature
+    thresholds:          # own thresholds for this row
+      - from: 0
+        color: light-blue
+      - from: 8
+        color: amber
+```
+
+![Color thresholds](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/thresholds-light.png)
+
+- `from` is a number, `color` a Home Assistant color name (`red`, `green`, `amber`, `primary`…) or any CSS color (`#ff9800`).
+- Below the lowest threshold the graph uses the normal graph `color` and the value keeps the normal text color.
+- An entity's own `thresholds` replace the card's for that row; an empty list uses the card's.
+- Thresholds can be set in the visual editor too, for the whole card and inside each entity.
 
 ## How it works
 

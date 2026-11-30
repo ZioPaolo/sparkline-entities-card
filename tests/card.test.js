@@ -124,13 +124,13 @@ const stateObj = (id, state, name) => ({
   ok(sala.querySelector(".extremes .min").textContent.includes("18,0"), "Sala minimum 18,0 (value at window start)");
   ok(rows[1].querySelector(".secondary").textContent.includes("sensor.camera"), "Camera: shows the missing ID");
   ok(rows[1].querySelector(".graph").innerHTML === "", "Camera: no graph");
-  const cucinaLine = rows[2].querySelectorAll(".graph svg path")[1].getAttribute("d");
+  const cucinaLine = rows[2].querySelector(".graph svg path[stroke-width]").getAttribute("d");
   ok((cucinaLine.match(/M/g) || []).length === 2, "Cucina: line breaks where it was unavailable");
-  const garageLine = rows[3].querySelectorAll(".graph svg path")[1].getAttribute("d");
+  const garageLine = rows[3].querySelector(".graph svg path[stroke-width]").getAttribute("d");
   const garagePts = (garageLine.match(/[ML]/g) || []).length;
   ok(garagePts <= 125 && garagePts > 50, `Garage: 5000 points downsampled to ${garagePts}`);
-  ok(rows[3].querySelector(".graph svg path[style]").getAttribute("style").includes("--red-color"), "per-row color");
-  const xs = [...sala.querySelectorAll(".graph svg path")[1].getAttribute("d").matchAll(/[ML]([\d.]+),/g)].map((m) => +m[1]);
+  ok([...rows[3].querySelectorAll("linearGradient[gradientUnits] stop")].every((st) => st.getAttribute("style").includes("--red-color")), "per-row color");
+  const xs = [...sala.querySelector(".graph svg path[stroke-width]").getAttribute("d").matchAll(/[ML]([\d.]+),/g)].map((m) => +m[1]);
   ok(xs[0] === 0 && Math.abs(xs[xs.length - 1] - 100) < 0.01, "graph spans from window start to now");
   ok(xs.every((x, i) => i === 0 || x >= xs[i - 1]), "points in time order");
 
@@ -223,7 +223,7 @@ const stateObj = (id, state, name) => ({
   console.log("\nStream (merge logic)");
   // HistoryStream behavior with a 1-hour window
   const w2 = new JSDOM(`<body></body>`, { runScripts: "outside-only" }).window;
-  w2.eval(code + "\nwindow.__t = { SparklineHistoryStream, SPARKLINE_TRANSLATIONS, sparklineSupportedLanguage, sparklineT, sparklineConfigForm };");
+  w2.eval(code + "\nwindow.__t = { SparklineHistoryStream, SPARKLINE_TRANSLATIONS, sparklineSupportedLanguage, sparklineT, sparklineConfigForm, sparklineThresholds, sparklineThresholdColor };");
   const S = w2.__t.SparklineHistoryStream;
   const s = new S(1);
   const n = now();
@@ -260,6 +260,77 @@ const stateObj = (id, state, name) => ({
   ok(mk({ entities: [{ entity: "sensor.sala" }] }) === false, "default: minimum and maximum visible");
   ok(mk({ entities: [{ entity: "sensor.sala" }], hide_extremes: true }) === true, "hide_extremes: true hides them");
   ok(mk({ entities: [{ entity: "sensor.sala" }], show_extremes: false }) === true, "old show_extremes: false still works");
+
+  console.log("\nColor thresholds");
+  const TH = w2.__t.sparklineThresholds;
+  const TC = w2.__t.sparklineThresholdColor;
+  ok(TH(undefined).length === 0 && TH(null).length === 0 && TH([]).length === 0, "no thresholds → empty list");
+  let thErr = "";
+  try { TH("red", "en"); } catch (e) { thErr = e.message; }
+  ok(thErr === "'thresholds' must be a list", "thresholds not a list → error");
+  const parsed = TH([{ from: 24, color: "red" }, { from: "19", color: "green" }, { color: "blue" }, { from: 10 }, null, { from: 0, color: "blue" }, { from: 24, color: "orange" }]);
+  ok(JSON.stringify(parsed) === JSON.stringify([{ from: 0, color: "blue" }, { from: 19, color: "green" }, { from: 24, color: "orange" }]),
+     "sorted, numeric strings accepted, incomplete items skipped, duplicate 'from' → last wins");
+  ok(TC(parsed, -5) === undefined, "below the first threshold → no threshold color");
+  ok(TC(parsed, 0) === "blue" && TC(parsed, 18.9) === "blue" && TC(parsed, 19) === "green" && TC(parsed, 30) === "orange", "\"from\" is inclusive");
+
+  const thConn = makeConnection();
+  thConn.history["sensor.sala"] = conn.history["sensor.sala"];   // 18.0 → 19.8, current 19.1
+  thConn.history["sensor.cucina"] = conn.history["sensor.cucina"];
+  const thCard = w.document.createElement("sparkline-entities-card");
+  thCard.setConfig({
+    thresholds: [{ from: 0, color: "blue" }, { from: 19, color: "green" }, { from: 24, color: "red" }],
+    entities: [
+      { entity: "sensor.sala" },
+      { entity: "sensor.cucina", thresholds: [{ from: 19.5, color: "#ff9800" }] },
+      { entity: "sensor.garage", thresholds: [] },
+      { entity: "sensor.camera" },
+    ],
+  });
+  const thStates = { ...states, "sensor.camera": stateObj("sensor.camera", "unavailable", "Camera") };
+  thCard.hass = makeHass(thConn, thStates);
+  w.document.body.appendChild(thCard);
+  await sleep(30);
+  const thRows = thCard.shadowRoot.querySelectorAll(".row");
+  ok(thRows[0].querySelector(".value").style.color.includes("--green-color"), "value colored by its threshold (19.1 → green)");
+  const stopsOf = (row) => [...row.querySelectorAll("linearGradient[gradientUnits] stop")].map((st) => [parseFloat(st.getAttribute("offset")), st.getAttribute("style")]);
+  const salaStops = stopsOf(thRows[0]);
+  const inner = salaStops.slice(1, -1);
+  ok(inner.length === 2 && inner[0][0] === inner[1][0], "hard transition: two stops at the same offset where 19 crosses the graph");
+  ok(inner[0][1].includes("--green-color") && inner[1][1].includes("--blue-color"), "green above 19, blue below");
+  ok(salaStops[0][1].includes("--green-color") && salaStops[salaStops.length - 1][1].includes("--blue-color"), "top of the graph green, bottom blue");
+  ok(!salaStops.some(([, c]) => c.includes("--red-color")), "24 is above the graph range: no red stop");
+  const lineEl = thRows[0].querySelector(".graph svg path[stroke-width]");
+  ok(lineEl.getAttribute("stroke").startsWith("url(#c"), "line uses the threshold gradient");
+  ok(thRows[0].querySelector(".graph svg path[mask]"), "area keeps the downward fade (mask)");
+  ok(thRows[1].querySelector(".value").style.color === "rgb(255, 152, 0)", "entity thresholds replace the card's (19.6 → #ff9800)");
+  ok(stopsOf(thRows[1]).every(([, c]) => !c.includes("--green-color")), "entity thresholds: card colors not used");
+  ok(thRows[2].querySelector(".value").style.color.includes("--blue-color"), "empty entity list → card thresholds (15.2 → blue)");
+  ok(thRows[3].querySelector(".value").style.color === "", "unavailable sensor: no value color");
+  thCard.remove();
+  await sleep(5);
+
+  // without thresholds nothing changes: one color, normal value color
+  const plainCard = w.document.createElement("sparkline-entities-card");
+  plainCard.setConfig({ entities: [{ entity: "sensor.sala", color: "red" }] });
+  plainCard.hass = makeHass(thConn, states);
+  w.document.body.appendChild(plainCard);
+  await sleep(30);
+  const plainStops = stopsOf(plainCard.shadowRoot.querySelector(".row"));
+  ok(plainStops.length === 2 && plainStops.every(([, c]) => c.includes("--red-color")), "no thresholds: single graph color");
+  ok(plainCard.shadowRoot.querySelector(".value").style.color === "", "no thresholds: value in the normal text color");
+  plainCard.remove();
+
+  // editor
+  const thForm = w2.__t.sparklineConfigForm("it");
+  const thField = thForm.schema.find((f) => f.name === "thresholds");
+  ok(thField && thField.selector.object.multiple && "from" in thField.selector.object.fields && "color" in thField.selector.object.fields, "editor: card thresholds list (from + color)");
+  const entFields = thForm.schema.find((f) => f.name === "entities").selector.object.fields;
+  ok(entFields.thresholds && entFields.thresholds.label === "Soglie di colore", "editor: thresholds inside each entity (it)");
+  ok(thForm.computeLabel({ name: "thresholds" }) === "Soglie di colore" && thForm.computeHelper({ name: "thresholds" }).length > 20, "editor: label and helper");
+  const thThrows = (cfg) => { try { thForm.assertConfig(cfg); return false; } catch (e) { return true; } };
+  ok(!thThrows({ thresholds: [{ from: 1, color: "red" }], entities: [{ entity: "sensor.a", thresholds: [] }] }), "editor: valid thresholds accepted");
+  ok(thThrows({ thresholds: { from: 1 }, entities: [] }) && thThrows({ entities: [{ entity: "sensor.a", thresholds: "red" }] }), "editor: thresholds not a list → YAML with message");
 
   console.log("\nTranslations");
   const T = w2.__t.SPARKLINE_TRANSLATIONS;
