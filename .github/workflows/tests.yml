@@ -1,0 +1,24 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Syntax check
+        run: node --check sparkline-entities-card.js
+      - name: Install test dependencies
+        run: npm install --no-save jsdom@24
+      - name: Run tests
+        run: node tests/card.test.js sparkline-entities-card.js
