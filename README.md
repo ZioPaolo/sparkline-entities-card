@@ -29,6 +29,9 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 
 ### HACS (recommended)
 
+> [!NOTE]
+> The card is **not yet in the default HACS store**, so searching for it in HACS won't find it until you add this repository as a **custom repository**, as shown below.
+
 [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ZioPaolo&repository=sparkline-entities-card&category=plugin)
 
 Or manually:
