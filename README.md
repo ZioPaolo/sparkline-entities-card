@@ -121,12 +121,11 @@ entities:
         color: amber
 ```
 
-![Color thresholds](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/thresholds-light.png)
-
 - `from` is a number, `color` a Home Assistant color name (`red`, `green`, `amber`, `primary`…) or any CSS color (`#ff9800`).
 - Below the lowest threshold the graph uses the normal graph `color` and the value keeps the normal text color.
 - An entity's own `thresholds` replace the card's for that row; an empty list uses the card's.
 - Thresholds can be set in the visual editor too, for the whole card and inside each entity.
+- The screenshots at the top of this page use the thresholds of this example.
 
 ## How it works
 

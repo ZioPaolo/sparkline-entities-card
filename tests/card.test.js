@@ -327,6 +327,7 @@ const stateObj = (id, state, name) => ({
   ok(thField && thField.selector.object.multiple && "from" in thField.selector.object.fields && "color" in thField.selector.object.fields, "editor: card thresholds list (from + color)");
   const entFields = thForm.schema.find((f) => f.name === "entities").selector.object.fields;
   ok(entFields.thresholds && entFields.thresholds.label === "Soglie di colore", "editor: thresholds inside each entity (it)");
+  ok(thField.selector.object.fields.from.label === "Da questo valore in su" && w2.__t.sparklineConfigForm("en").schema.find((f) => f.name === "thresholds").selector.object.fields.from.label === "From this value upwards", "editor: threshold value label explains its meaning (it, en)");
   ok(thForm.computeLabel({ name: "thresholds" }) === "Soglie di colore" && thForm.computeHelper({ name: "thresholds" }).length > 20, "editor: label and helper");
   const thThrows = (cfg) => { try { thForm.assertConfig(cfg); return false; } catch (e) { return true; } };
   ok(!thThrows({ thresholds: [{ from: 1, color: "red" }], entities: [{ entity: "sensor.a", thresholds: [] }] }), "editor: valid thresholds accepted");
