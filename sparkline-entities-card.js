@@ -13,7 +13,9 @@
  *       icon: mdi:sofa          (optional)
  *       color: red              (optional)
  *   color: primary              (optional, color of all graphs)
- *   hide_extremes: true         (optional, hides minimum and maximum)
+ *   show_extremes: true         (optional, minimum and maximum next to the graphs)
+ *   show_average: true          (optional, dashed line at the time-weighted average)
+ *   show_trend: true            (optional, rising/falling/stable arrow over the last hour)
  *   thresholds:                 (optional, colors by value; also per entity)
  *     - from: 19
  *       color: green
@@ -25,10 +27,12 @@
 
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_POINTS = 120; // maximum points drawn per graph (after downsampling)
+const SUBSCRIBE_RETRY_MS = 30 * 1000; // new attempt after a failed history subscription
 
 // Same rule as homeassistant.core.valid_entity_id: a single invalid ID
-// would make the server reject the whole subscription.
-const VALID_ENTITY_ID = /^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$/;
+// would make the server reject the whole subscription. Written without lookbehind,
+// which Safari before 16.4 (common on older wall-mounted iPads) cannot parse.
+const VALID_ENTITY_ID = /^(?!.+__)(?!_)[\da-z_]*[\da-z]\.(?!_)[\da-z_]*[\da-z]$/;
 
 /* ------------------------------------------------------------------ */
 /*  Translations                                                       */
@@ -48,12 +52,10 @@ const SPARKLINE_TRANSLATIONS = {
     error_entities_list: "'entities' must be a list",
     error_entity_missing: "Every item in 'entities' needs an 'entity'",
     error_editor_strings: "To use the visual editor, write every item as '- entity: sensor.xxx'",
-    error_show_extremes:
-      "'show_extremes' has been replaced: remove the line and use 'hide_extremes: true' to hide minimum and maximum",
     label_title: "Title",
     label_hours: "Hours to show",
     label_color: "Graph color",
-    label_hide_extremes: "Hide minimum and maximum",
+    label_show_extremes: "Show minimum and maximum",
     label_entities: "Entities",
     helper_hours: "Empty: 24 hours",
     helper_color: "Empty: theme primary color",
@@ -67,6 +69,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_from: "From this value upwards",
     field_threshold_color: "Color",
     error_thresholds_list: "'thresholds' must be a list",
+    label_show_average: "Show average line",
+    helper_show_average: "Dashed line at the average of the period, weighted by time",
+    label_show_trend: "Show trend arrow",
+    helper_show_trend: "Arrow next to the value: rising, falling or stable compared with one hour ago",
+    trend_title: "{delta} in the last hour",
+    error_hide_extremes:
+      "'hide_extremes' has been replaced: remove the line and use 'show_extremes: true' to show minimum and maximum",
   },
   it: {
     card_description: "Lista di entità con un mini grafico dello storico recente per ogni voce",
@@ -76,12 +85,10 @@ const SPARKLINE_TRANSLATIONS = {
     error_entities_list: "'entities' deve essere una lista",
     error_entity_missing: "Ogni voce in 'entities' deve avere 'entity'",
     error_editor_strings: "Per usare l'editor visuale scrivi ogni voce come '- entity: sensor.xxx'",
-    error_show_extremes:
-      "'show_extremes' è stato sostituito: togli la riga e usa 'hide_extremes: true' per nascondere minima e massima",
     label_title: "Titolo",
     label_hours: "Ore di storico",
     label_color: "Colore grafico",
-    label_hide_extremes: "Nascondi minima e massima",
+    label_show_extremes: "Mostra minima e massima",
     label_entities: "Entità",
     helper_hours: "Se vuoto: 24 ore",
     helper_color: "Se vuoto: colore principale del tema",
@@ -95,6 +102,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_from: "Da questo valore in su",
     field_threshold_color: "Colore",
     error_thresholds_list: "'thresholds' deve essere una lista",
+    label_show_average: "Mostra linea della media",
+    helper_show_average: "Linea tratteggiata alla media del periodo, pesata sul tempo",
+    label_show_trend: "Mostra freccia di tendenza",
+    helper_show_trend: "Freccia accanto al valore: in salita, in discesa o stabile rispetto a un'ora fa",
+    trend_title: "{delta} nell'ultima ora",
+    error_hide_extremes:
+      "'hide_extremes' è stato sostituito: togli la riga e usa 'show_extremes: true' per mostrare minima e massima",
   },
   de: {
     card_description: "Liste von Entitäten mit einem Mini-Diagramm des Verlaufs für jede Entität",
@@ -104,12 +118,10 @@ const SPARKLINE_TRANSLATIONS = {
     error_entities_list: "'entities' muss eine Liste sein",
     error_entity_missing: "Jeder Eintrag in 'entities' braucht ein 'entity'",
     error_editor_strings: "Um den visuellen Editor zu nutzen, schreibe jeden Eintrag als '- entity: sensor.xxx'",
-    error_show_extremes:
-      "'show_extremes' wurde ersetzt: Entferne die Zeile und nutze 'hide_extremes: true', um Minimum und Maximum auszublenden",
     label_title: "Titel",
     label_hours: "Anzuzeigende Stunden",
     label_color: "Diagrammfarbe",
-    label_hide_extremes: "Minimum und Maximum ausblenden",
+    label_show_extremes: "Minimum und Maximum anzeigen",
     label_entities: "Entitäten",
     helper_hours: "Leer: 24 Stunden",
     helper_color: "Leer: Primärfarbe des Designs",
@@ -123,6 +135,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_from: "Ab diesem Wert aufwärts",
     field_threshold_color: "Farbe",
     error_thresholds_list: "'thresholds' muss eine Liste sein",
+    label_show_average: "Durchschnittslinie anzeigen",
+    helper_show_average: "Gestrichelte Linie beim zeitgewichteten Durchschnitt des Zeitraums",
+    label_show_trend: "Trendpfeil anzeigen",
+    helper_show_trend: "Pfeil neben dem Wert: steigend, fallend oder stabil im Vergleich zu vor einer Stunde",
+    trend_title: "{delta} in der letzten Stunde",
+    error_hide_extremes:
+      "'hide_extremes' wurde ersetzt: Entferne die Zeile und nutze 'show_extremes: true', um Minimum und Maximum anzuzeigen",
   },
   es: {
     card_description: "Lista de entidades con un minigráfico del historial reciente de cada una",
@@ -132,12 +151,10 @@ const SPARKLINE_TRANSLATIONS = {
     error_entities_list: "'entities' debe ser una lista",
     error_entity_missing: "Cada elemento de 'entities' necesita un 'entity'",
     error_editor_strings: "Para usar el editor visual, escribe cada elemento como '- entity: sensor.xxx'",
-    error_show_extremes:
-      "'show_extremes' se ha sustituido: elimina la línea y usa 'hide_extremes: true' para ocultar el mínimo y el máximo",
     label_title: "Título",
     label_hours: "Horas a mostrar",
     label_color: "Color del gráfico",
-    label_hide_extremes: "Ocultar mínimo y máximo",
+    label_show_extremes: "Mostrar mínimo y máximo",
     label_entities: "Entidades",
     helper_hours: "Vacío: 24 horas",
     helper_color: "Vacío: color principal del tema",
@@ -151,6 +168,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_from: "Desde este valor hacia arriba",
     field_threshold_color: "Color",
     error_thresholds_list: "'thresholds' debe ser una lista",
+    label_show_average: "Mostrar línea de la media",
+    helper_show_average: "Línea discontinua en la media del periodo, ponderada por el tiempo",
+    label_show_trend: "Mostrar flecha de tendencia",
+    helper_show_trend: "Flecha junto al valor: subiendo, bajando o estable respecto a hace una hora",
+    trend_title: "{delta} en la última hora",
+    error_hide_extremes:
+      "'hide_extremes' se ha sustituido: elimina la línea y usa 'show_extremes: true' para mostrar el mínimo y el máximo",
   },
   fr: {
     card_description: "Liste d'entités avec un mini-graphique de l'historique récent pour chacune",
@@ -160,12 +184,10 @@ const SPARKLINE_TRANSLATIONS = {
     error_entities_list: "'entities' doit être une liste",
     error_entity_missing: "Chaque élément de 'entities' doit avoir un 'entity'",
     error_editor_strings: "Pour utiliser l'éditeur visuel, écrivez chaque élément sous la forme '- entity: sensor.xxx'",
-    error_show_extremes:
-      "'show_extremes' a été remplacé : supprimez la ligne et utilisez 'hide_extremes: true' pour masquer le minimum et le maximum",
     label_title: "Titre",
     label_hours: "Heures à afficher",
     label_color: "Couleur du graphique",
-    label_hide_extremes: "Masquer le minimum et le maximum",
+    label_show_extremes: "Afficher le minimum et le maximum",
     label_entities: "Entités",
     helper_hours: "Vide : 24 heures",
     helper_color: "Vide : couleur principale du thème",
@@ -179,6 +201,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_from: "À partir de cette valeur",
     field_threshold_color: "Couleur",
     error_thresholds_list: "'thresholds' doit être une liste",
+    label_show_average: "Afficher la ligne de moyenne",
+    helper_show_average: "Ligne pointillée à la moyenne de la période, pondérée par le temps",
+    label_show_trend: "Afficher la flèche de tendance",
+    helper_show_trend: "Flèche à côté de la valeur : en hausse, en baisse ou stable par rapport à il y a une heure",
+    trend_title: "{delta} au cours de la dernière heure",
+    error_hide_extremes:
+      "'hide_extremes' a été remplacé : supprimez la ligne et utilisez 'show_extremes: true' pour afficher le minimum et le maximum",
   },
   nl: {
     card_description: "Lijst met entiteiten met een minigrafiek van de recente geschiedenis per entiteit",
@@ -188,12 +217,10 @@ const SPARKLINE_TRANSLATIONS = {
     error_entities_list: "'entities' moet een lijst zijn",
     error_entity_missing: "Elk item in 'entities' heeft een 'entity' nodig",
     error_editor_strings: "Schrijf elk item als '- entity: sensor.xxx' om de visuele editor te gebruiken",
-    error_show_extremes:
-      "'show_extremes' is vervangen: verwijder de regel en gebruik 'hide_extremes: true' om minimum en maximum te verbergen",
     label_title: "Titel",
     label_hours: "Te tonen uren",
     label_color: "Grafiekkleur",
-    label_hide_extremes: "Minimum en maximum verbergen",
+    label_show_extremes: "Minimum en maximum tonen",
     label_entities: "Entiteiten",
     helper_hours: "Leeg: 24 uur",
     helper_color: "Leeg: primaire kleur van het thema",
@@ -207,6 +234,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_from: "Vanaf deze waarde en hoger",
     field_threshold_color: "Kleur",
     error_thresholds_list: "'thresholds' moet een lijst zijn",
+    label_show_average: "Gemiddeldelijn tonen",
+    helper_show_average: "Stippellijn op het tijdgewogen gemiddelde van de periode",
+    label_show_trend: "Trendpijl tonen",
+    helper_show_trend: "Pijl naast de waarde: stijgend, dalend of stabiel ten opzichte van een uur geleden",
+    trend_title: "{delta} in het afgelopen uur",
+    error_hide_extremes:
+      "'hide_extremes' is vervangen: verwijder de regel en gebruik 'show_extremes: true' om minimum en maximum te tonen",
   },
 };
 
@@ -351,6 +385,30 @@ async function subscribeSparklineHistory(connection, entityIds, hours, callback)
   };
 }
 
+/**
+ * Smallest and largest finite value of a list, with a plain loop: Math.min(...list)
+ * throws on very long lists (~150,000 items in Chrome, ~65,000 in Safari), which a
+ * sensor updating every second reaches within a day.
+ */
+function sparklineRange(points) {
+  let min = Infinity;
+  let max = -Infinity;
+  let minPoint;
+  let maxPoint;
+  for (const p of points) {
+    if (!Number.isFinite(p.v)) continue;
+    if (p.v < min) {
+      min = p.v;
+      minPoint = p;
+    }
+    if (p.v > max) {
+      max = p.v;
+      maxPoint = p;
+    }
+  }
+  return minPoint ? { min, max, minPoint, maxPoint } : undefined;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Color thresholds                                                   */
 /* ------------------------------------------------------------------ */
@@ -426,7 +484,9 @@ function sparklineConfigForm(lang = sparklineLanguage()) {
           { name: "color", selector: { ui_color: {} } },
         ],
       },
-      { name: "hide_extremes", selector: { boolean: {} } },
+      { name: "show_extremes", selector: { boolean: {} } },
+      { name: "show_average", selector: { boolean: {} } },
+      { name: "show_trend", selector: { boolean: {} } },
       { name: "thresholds", selector: thresholdSelector },
       {
         name: "entities",
@@ -467,8 +527,9 @@ function sparklineConfigForm(lang = sparklineLanguage()) {
       if ((config.entities || []).some((e) => typeof e === "string")) {
         throw new Error(t("error_editor_strings"));
       }
-      if ("show_extremes" in config) {
-        throw new Error(t("error_show_extremes"));
+      // the old option would show the "show" switch off while minimum and maximum are visible
+      if ("hide_extremes" in config) {
+        throw new Error(t("error_hide_extremes"));
       }
       const lists = [config.thresholds, ...(config.entities || []).map((e) => e && e.thresholds)];
       if (lists.some((l) => l !== undefined && l !== null && !Array.isArray(l))) {
@@ -501,8 +562,9 @@ class SparklineEntitiesCard extends HTMLElement {
       title: config.title,
       hours: hours > 0 ? hours : 24,
       color: config.color || "primary",
-      // hide_extremes is the current option; show_extremes: false still works for compatibility
-      show_extremes: !(config.hide_extremes === true || config.show_extremes === false),
+      show_extremes: SparklineEntitiesCard._showExtremes(config),
+      show_average: config.show_average === true,
+      show_trend: config.show_trend === true,
       entities,
     };
 
@@ -530,7 +592,9 @@ class SparklineEntitiesCard extends HTMLElement {
     if (!this._built) this._build();
 
     const changed =
-      !old || this._config.entities.some((e) => old.states[e.entity] !== hass.states[e.entity]);
+      !old ||
+      old.locale !== hass.locale || // language, number or time format changed in the profile
+      this._config.entities.some((e) => old.states[e.entity] !== hass.states[e.entity]);
     if (changed) this._update();
 
     // first subscription, or a new attempt if "history" was not loaded yet
@@ -549,6 +613,7 @@ class SparklineEntitiesCard extends HTMLElement {
 
   disconnectedCallback() {
     clearInterval(this._timer);
+    clearTimeout(this._endTimer);
     this._timer = undefined;
     this._unsubscribe();
   }
@@ -575,18 +640,37 @@ class SparklineEntitiesCard extends HTMLElement {
     this._subscribed = subscribeSparklineHistory(hass.connection, ids, this._config.hours, (history) => {
       if (this._subToken !== token) return; // message arrived after unsubscribing
       this._history = history;
-      this._update();
+      this._scheduleUpdate();
     }).catch((err) => {
       if (this._subToken === token) {
         this._subscribed = undefined;
         this._subscribeError = err;
+        // try again later (e.g. Home Assistant was restarting); cancelled if the card goes away
+        clearTimeout(this._retryTimer);
+        this._retryTimer = setTimeout(() => {
+          this._subscribeError = undefined;
+          this._subscribe();
+        }, SUBSCRIBE_RETRY_MS);
       }
       console.warn("sparkline-entities-card: history subscription failed", err);
       return undefined;
     });
   }
 
+  /** At most one redraw per frame, however many history messages arrive (fast sensors). */
+  _scheduleUpdate() {
+    if (this._updateQueued) return;
+    this._updateQueued = true;
+    const run = () => {
+      this._updateQueued = false;
+      this._update();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+
   _unsubscribe() {
+    clearTimeout(this._retryTimer);
     this._subToken = undefined;
     this._subscribeError = undefined;
     if (this._subscribed) {
@@ -606,12 +690,13 @@ class SparklineEntitiesCard extends HTMLElement {
     const start = end - this._config.hours * HOUR_MS;
     const toNum = (s) => (typeof s === "string" && s.trim() !== "" ? Number(s) : NaN);
 
-    let pts = hist.map((h) => ({ t: h.lu * 1000, v: toNum(h.s) })).filter((p) => Number.isFinite(p.t));
+    // s = the state text as recorded, so values under the pointer keep their decimals
+    let pts = hist.map((h) => ({ t: h.lu * 1000, v: toNum(h.s), s: h.s })).filter((p) => Number.isFinite(p.t));
 
     // value at the start of the window = last value before it
     let lastBefore = -1;
     for (let i = 0; i < pts.length; i++) if (pts[i].t <= start) lastBefore = i;
-    if (lastBefore >= 0) pts = [{ t: start, v: pts[lastBefore].v }, ...pts.slice(lastBefore + 1)];
+    if (lastBefore >= 0) pts = [{ ...pts[lastBefore], t: start }, ...pts.slice(lastBefore + 1)];
 
     // a value stays valid until the sensor becomes unavailable:
     // extend the line up to the moment of the gap
@@ -619,7 +704,7 @@ class SparklineEntitiesCard extends HTMLElement {
     for (let i = 0; i < pts.length; i++) {
       const prev = withHolds[withHolds.length - 1];
       if (!Number.isFinite(pts[i].v) && prev && Number.isFinite(prev.v) && pts[i].t > prev.t) {
-        withHolds.push({ t: pts[i].t, v: prev.v });
+        withHolds.push({ ...prev, t: pts[i].t });
       }
       withHolds.push(pts[i]);
     }
@@ -627,7 +712,7 @@ class SparklineEntitiesCard extends HTMLElement {
 
     // the last value stays valid until now
     const last = pts[pts.length - 1];
-    if (last && Number.isFinite(last.v) && last.t < end) pts.push({ t: end, v: last.v });
+    if (last && Number.isFinite(last.v) && last.t < end) pts.push({ ...last, t: end });
     return pts;
   }
 
@@ -670,6 +755,9 @@ class SparklineEntitiesCard extends HTMLElement {
   /* ---------- rendering ---------- */
 
   _build() {
+    // new rows: forget any pointer view in progress on the old ones
+    clearTimeout(this._endTimer);
+    this._scrubPos = undefined;
     const root = this.shadowRoot;
     root.innerHTML = `
       <style>
@@ -678,19 +766,20 @@ class SparklineEntitiesCard extends HTMLElement {
            "subgrid": it inherits the columns, so graphs stay aligned, but a row
            can never spill into the next one. */
         .rows {
-          /* the name never gets less than 30% (max 96px), so it isn't crushed on narrow cards */
-          --sparkline-columns: 40px minmax(min(30%, 96px), max-content) minmax(48px, 1fr) max-content max-content;
+          /* the name keeps at least min(30%, 64px), so it isn't crushed on narrow cards,
+             without leaving empty space when names are short */
+          --sparkline-columns: 40px minmax(min(30%, 64px), max-content) minmax(48px, 1fr) max-content max-content;
           padding-inline: var(--ha-space-4, 16px);
           display: grid;
           grid-template-columns: var(--sparkline-columns);
           column-gap: var(--ha-space-3, 12px);
         }
         :host([no-extremes]) .rows {
-          --sparkline-columns: 40px minmax(min(30%, 96px), max-content) minmax(48px, 1fr) max-content;
+          --sparkline-columns: 40px minmax(min(30%, 64px), max-content) minmax(48px, 1fr) max-content;
         }
         /* very narrow card: minimum and maximum are hidden automatically */
         @container (max-width: 380px) {
-          .rows { --sparkline-columns: 40px minmax(min(30%, 96px), max-content) minmax(48px, 1fr) max-content; }
+          .rows { --sparkline-columns: 40px minmax(min(30%, 64px), max-content) minmax(48px, 1fr) max-content; }
           .extremes { display: none !important; }
         }
         .row {
@@ -713,10 +802,26 @@ class SparklineEntitiesCard extends HTMLElement {
         .row > div { display: flex; align-items: center; min-width: 0; }
         .icon { justify-content: center; color: var(--state-icon-color); }
         .row.unavailable .icon { color: var(--state-unavailable-color, #bdbdbd); }
-        .info { flex-direction: column; align-items: flex-start !important; justify-content: center; overflow: hidden; }
+        /* the name column never takes more than 40% of the card, so a long name can't squeeze the graphs */
+        .info { flex-direction: column; align-items: flex-start !important; justify-content: center; overflow: hidden; max-width: 40cqw; }
         .name, .secondary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
         .secondary { color: var(--secondary-text-color); font-size: 0.9em; }
-        .graph svg { width: 100%; height: 44px; display: block; overflow: visible; }
+        /* "Not found: sensor.xxx" must not widen the name column: it takes the column's width, never sets it */
+        .row.notfound .secondary { contain: inline-size; width: 100%; }
+        /* the graph area fills the whole row height (the drawing stays centered), so the graphs of
+           consecutive rows touch: moving the pointer from one to the next never crosses a gap */
+        .row > .graph { position: relative; touch-action: pan-y; align-self: stretch; }
+        .plot { width: 100%; }
+        .graph svg { width: 100%; height: 50px; display: block; overflow: visible; }
+        /* value under the pointer: vertical guide and dot */
+        .cursor, .dot { position: absolute; pointer-events: none; display: none; }
+        .cursor { width: 1px; background: var(--secondary-text-color); opacity: 0.5; }
+        .dot {
+          width: 10px; height: 10px; margin: -5px 0 0 -5px; box-sizing: border-box; border-radius: 50%;
+          border: 2px solid var(--card-background-color, #fff);
+        }
+        .row.scrubbing .cursor, .row.scrubbing .dot.on { display: block; }
+        .row.scrubbing .secondary { color: var(--primary-text-color); contain: inline-size; width: 100%; }
         .row.unavailable .graph { opacity: 0.35; }
         .extremes {
           flex-direction: column; align-items: flex-end !important; justify-content: center;
@@ -725,6 +830,8 @@ class SparklineEntitiesCard extends HTMLElement {
         .extremes .max { color: var(--error-color, #db4437); }
         .extremes .min { color: var(--info-color, #039be5); }
         .value { justify-content: flex-end; white-space: nowrap; font-weight: 500; direction: ltr; }
+        .trend { display: none; margin-inline-end: 2px; color: var(--secondary-text-color); --mdc-icon-size: 18px; }
+        .trend.on { display: inline-flex; }
         .empty { color: var(--secondary-text-color); }
       </style>
       <ha-card>
@@ -741,10 +848,27 @@ class SparklineEntitiesCard extends HTMLElement {
       row.innerHTML = `
         <div class="icon"><ha-state-icon></ha-state-icon></div>
         <div class="info"><div class="name"></div><div class="secondary"></div></div>
-        <div class="graph"></div>
+        <div class="graph"><div class="plot"></div><div class="cursor"></div><div class="dot"></div></div>
         ${this._config.show_extremes ? `<div class="extremes"></div>` : ""}
-        <div class="value"></div>
+        <div class="value"><ha-icon class="trend"></ha-icon><span class="state"></span></div>
       `;
+      const r = {
+        cfg,
+        idx: i,
+        row,
+        icon: row.querySelector("ha-state-icon"),
+        info: row.querySelector(".info"),
+        name: row.querySelector(".name"),
+        secondary: row.querySelector(".secondary"),
+        graph: row.querySelector(".graph"),
+        plot: row.querySelector(".plot"),
+        cursor: row.querySelector(".cursor"),
+        dot: row.querySelector(".dot"),
+        extremes: row.querySelector(".extremes"),
+        value: row.querySelector(".value"),
+        trend: row.querySelector(".trend"),
+        state: row.querySelector(".state"),
+      };
       const openMoreInfo = () => {
         this.dispatchEvent(
           new CustomEvent("hass-more-info", {
@@ -754,25 +878,48 @@ class SparklineEntitiesCard extends HTMLElement {
           })
         );
       };
-      row.addEventListener("click", openMoreInfo);
+      row.addEventListener("click", () => {
+        // a finger dragged along the graph shows values: it must not also open the dialog
+        if (r.suppressClick) {
+          r.suppressClick = false;
+          return;
+        }
+        openMoreInfo();
+      });
       row.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
           openMoreInfo();
         }
       });
+      // value under the pointer: mouse hover, or a finger dragged sideways on the graph
+      r.graph.addEventListener("pointerdown", (ev) => {
+        // new gesture: forget a previous drag whose click never came (e.g. ended by scrolling)
+        r.suppressClick = false;
+        r.downX = ev.clientX;
+        if (ev.pointerType !== "mouse") this._scrubAt(r, ev.clientX);
+      });
+      r.graph.addEventListener("pointermove", (ev) => {
+        if (ev.pointerType !== "mouse" && r.downX !== undefined && Math.abs(ev.clientX - r.downX) > 6) {
+          r.suppressClick = true;
+        }
+        this._scrubAt(r, ev.clientX);
+      });
+      r.graph.addEventListener("pointerup", () => {
+        r.downX = undefined;
+      });
+      // leaving a graph ends the view a moment later, unless the pointer is already on another
+      // graph (the browser may report "left" after "moved on the next one", and rows have gaps)
+      r.graph.addEventListener("pointerleave", () => {
+        const stamp = this._scrubStamp;
+        clearTimeout(this._endTimer);
+        this._endTimer = setTimeout(() => {
+          if (this._scrubStamp === stamp) this._endScrub();
+        }, 150);
+      });
+      r.graph.addEventListener("pointercancel", () => this._endScrub());
       rows.appendChild(row);
-      return {
-        cfg,
-        idx: i,
-        row,
-        icon: row.querySelector("ha-state-icon"),
-        name: row.querySelector(".name"),
-        secondary: row.querySelector(".secondary"),
-        graph: row.querySelector(".graph"),
-        extremes: row.querySelector(".extremes"),
-        value: row.querySelector(".value"),
-      };
+      return r;
     });
     if (this._config.show_extremes) this.removeAttribute("no-extremes");
     else this.setAttribute("no-extremes", "");
@@ -784,15 +931,19 @@ class SparklineEntitiesCard extends HTMLElement {
     const hass = this._hass;
     for (const r of this._rows) {
       const st = hass.states[r.cfg.entity];
+      r.row.classList.toggle("notfound", !st);
       if (!st) {
         r.row.classList.add("unavailable");
         r.icon.stateObj = undefined;
         r.icon.icon = r.cfg.icon || "mdi:alert-circle-outline";
         r.name.textContent = r.cfg.name || r.cfg.entity;
         r.secondary.textContent = sparklineT("not_found", this._lang(), { entity: r.cfg.entity });
-        r.value.textContent = "";
+        r.secondary.title = r.secondary.textContent; // full text on hover, even when cut
+        r.state.textContent = "";
         r.value.style.color = "";
-        r.graph.innerHTML = "";
+        r.trend.classList.remove("on");
+        r.plot.innerHTML = "";
+        r.raw = undefined;
         if (r.extremes) r.extremes.innerHTML = "";
         continue;
       }
@@ -805,39 +956,37 @@ class SparklineEntitiesCard extends HTMLElement {
 
       r.name.textContent = r.cfg.name || st.attributes.friendly_name || r.cfg.entity;
       r.secondary.textContent = this._relTime(st.last_updated);
-      r.value.textContent = hass.formatEntityState
-        ? hass.formatEntityState(st)
-        : `${st.state} ${st.attributes.unit_of_measurement || ""}`.trim();
+      r.secondary.title = "";
+      r.state.textContent = this._formatState(st);
       // the current value takes the color of its threshold (normal text color otherwise)
       const current = typeof st.state === "string" && st.state.trim() !== "" ? Number(st.state) : NaN;
       const valueColor = Number.isFinite(current) ? sparklineThresholdColor(r.cfg.thresholds, current) : undefined;
       r.value.style.color = valueColor ? this._resolveColor(valueColor) : "";
 
       const pts = this._points(r.cfg.entity);
-      r.graph.innerHTML = this._sparkline(
-        this._downsample(pts),
-        r.idx,
-        r.cfg.color || this._config.color,
-        r.cfg.thresholds
-      );
+      r.raw = pts;
+      r.drawn = this._downsample(pts);
+      r.scale = {};
+      r.plot.innerHTML = this._sparkline(r.drawn, r.idx, r.cfg.color || this._config.color, r.cfg.thresholds, {
+        average: this._config.show_average ? this._average(pts) : NaN,
+        scale: r.scale,
+      });
+      this._renderTrend(r, st, pts, current);
+      // keep showing the value under the pointer across live updates
+      if (this._scrubPos !== undefined) this._scrubFrac(r, this._scrubPos);
 
-      // minimum and maximum come from the full data, not the averaged points
-      const vals = pts.map((p) => p.v).filter(Number.isFinite);
+      // minimum and maximum come from the full data, not the averaged points, and are
+      // formatted like the state itself (Home Assistant's number format and precision)
       if (!r.extremes) continue; // minimum and maximum hidden
-      if (vals.length) {
-        const unit = st.attributes.unit_of_measurement || "";
-        const fmt = (v) => this._esc(this._num(v) + (unit ? ` ${unit}` : ""));
+      const range = sparklineRange(pts);
+      if (range) {
+        const fmt = (p) => this._esc(this._formatState(st, p.s));
         r.extremes.innerHTML =
-          `<span class="max">▲ ${fmt(Math.max(...vals))}</span>` +
-          `<span class="min">▼ ${fmt(Math.min(...vals))}</span>`;
+          `<span class="max">▲ ${fmt(range.maxPoint)}</span>` + `<span class="min">▼ ${fmt(range.minPoint)}</span>`;
       } else {
         r.extremes.innerHTML = "";
       }
     }
-  }
-
-  _num(v) {
-    return new Intl.NumberFormat(this._lang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v);
   }
 
   _lang() {
@@ -869,16 +1018,14 @@ class SparklineEntitiesCard extends HTMLElement {
     return stops;
   }
 
-  _sparkline(points, idx, rawColor, thresholds = []) {
-    const numeric = points.filter((p) => Number.isFinite(p.v));
-    if (numeric.length < 2) return "";
+  _sparkline(points, idx, rawColor, thresholds = [], extra = {}) {
+    if (points.filter((p) => Number.isFinite(p.v)).length < 2) return "";
     const W = 100;
     const H = 44;
     const pad = 3;
     const end = Date.now();
     const start = end - this._config.hours * HOUR_MS;
-    let min = Math.min(...numeric.map((p) => p.v));
-    let max = Math.max(...numeric.map((p) => p.v));
+    let { min, max } = sparklineRange(points);
     if (max - min < 0.5) {
       const mid = (max + min) / 2;
       min = mid - 0.25;
@@ -888,6 +1035,7 @@ class SparklineEntitiesCard extends HTMLElement {
     const yNum = (v) => pad + (1 - (v - min) / (max - min)) * (H - pad * 2);
     const y = (v) => yNum(v).toFixed(2);
     const valueAtY = (py) => min + (1 - (py - pad) / (H - pad * 2)) * (max - min);
+    if (extra.scale) Object.assign(extra.scale, { min, max, pad, H, start, end });
 
     // break the line where the sensor was unavailable
     const segments = [];
@@ -934,9 +1082,203 @@ class SparklineEntitiesCard extends HTMLElement {
           </mask>
         </defs>
         <path d="${area}" fill="url(#${cid})" mask="url(#${mid})" stroke="none"/>
+        ${
+          Number.isFinite(extra.average)
+            ? `<line class="average" x1="0" x2="${W}" y1="${y(extra.average)}" y2="${y(extra.average)}"
+                 stroke="var(--secondary-text-color)" stroke-opacity="0.8" stroke-width="1" stroke-dasharray="3 3"
+                 vector-effect="non-scaling-stroke"/>`
+            : ""
+        }
         <path d="${line}" fill="none" stroke="url(#${cid})" stroke-width="1.8"
               stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
       </svg>`;
+  }
+
+  /* ---------- average, trend, value under the pointer ---------- */
+
+  /** Time-weighted average: every value counts for as long as it stayed valid; gaps are left out. */
+  _average(pts) {
+    let sum = 0;
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const dt = pts[i + 1].t - pts[i].t;
+      if (!Number.isFinite(pts[i].v) || dt <= 0) continue;
+      sum += pts[i].v * dt;
+      total += dt;
+    }
+    return total > 0 ? sum / total : NaN;
+  }
+
+  /** Recorded point at time t: the last value received at or before t (undefined before the data). */
+  _pointAt(pts, t) {
+    let found;
+    for (const p of pts) {
+      if (p.t <= t) found = p;
+      else break;
+    }
+    return found;
+  }
+
+  /** Recorded value at time t (NaN in a gap or before the data). */
+  _valueAt(pts, t) {
+    const p = this._pointAt(pts, t);
+    return p ? p.v : NaN;
+  }
+
+  /** Height of the drawn line at time t (linear between drawn points), for the dot. */
+  _lineValueAt(pts, t) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (t < a.t || t > b.t) continue;
+      if (!Number.isFinite(a.v) || !Number.isFinite(b.v)) return NaN;
+      return b.t === a.t ? b.v : a.v + ((b.v - a.v) * (t - a.t)) / (b.t - a.t);
+    }
+    return NaN;
+  }
+
+  /** Decimals Home Assistant uses to show this sensor (its display precision), else those of its state. */
+  _precision(st) {
+    const entry = this._hass.entities && this._hass.entities[st.entity_id];
+    if (entry && typeof entry.display_precision === "number") return entry.display_precision;
+    const decimals = (String(st.state).split(".")[1] || "").length;
+    return Math.min(decimals, 4);
+  }
+
+  /**
+   * Trend over the last hour. "Stable" when the change is smaller than two display steps
+   * (0.2 °C for a sensor shown with one decimal, 2 W for one shown without decimals).
+   */
+  _trendOf(st, pts, current) {
+    if (!Number.isFinite(current)) return undefined;
+    const before = this._valueAt(pts, Date.now() - HOUR_MS);
+    if (!Number.isFinite(before)) return undefined;
+    const precision = this._precision(st);
+    const delta = current - before;
+    const stable = Math.abs(delta) < 2 * Math.pow(10, -precision) - 1e-9;
+    return { direction: stable ? "stable" : delta > 0 ? "up" : "down", delta, precision };
+  }
+
+  _renderTrend(r, st, pts, current) {
+    const trend = this._config.show_trend ? this._trendOf(st, pts, current) : undefined;
+    r.trend.classList.toggle("on", !!trend);
+    if (!trend) return;
+    const icons = { up: "mdi:trending-up", down: "mdi:trending-down", stable: "mdi:trending-neutral" };
+    r.trend.icon = icons[trend.direction];
+    r.trend.setAttribute("icon", icons[trend.direction]);
+    r.trend.dataset.direction = trend.direction;
+    // the change, formatted like the state (unit, precision, number format) with its sign
+    const rounded = Number(trend.delta.toFixed(trend.precision));
+    const sign = rounded > 0 ? "+" : rounded < 0 ? "−" : "";
+    const delta = sign + this._formatState(st, Math.abs(rounded).toFixed(trend.precision));
+    const label = sparklineT("trend_title", this._lang(), { delta });
+    r.trend.title = label;
+    r.trend.setAttribute("aria-label", label);
+  }
+
+  /**
+   * Formats a value of this entity exactly like Home Assistant formats its state (unit,
+   * display precision, the user's number format). The value goes in a copy of the state
+   * object, so this works on every Home Assistant version, with or without the optional
+   * second argument of formatEntityState.
+   */
+  _formatState(st, value) {
+    const hass = this._hass;
+    const state = value === undefined ? st.state : String(value);
+    if (hass.formatEntityState) return hass.formatEntityState({ ...st, state });
+    return `${state} ${st.attributes.unit_of_measurement || ""}`.trim();
+  }
+
+  /** "14:35" today, "Mon 14:35" on other days (short, so it fits where "x minutes ago" was). */
+  _formatTime(t) {
+    const lang = this._lang();
+    const date = new Date(t);
+    // 12/24 h as chosen in the Home Assistant profile ("language"/"system": the language's default)
+    const timeFormat = this._hass && this._hass.locale && this._hass.locale.time_format;
+    const hour12 = timeFormat === "am_pm" ? true : timeFormat === "24" ? false : undefined;
+    const time = new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hour12 }).format(date);
+    const today = new Date();
+    const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const days = Math.round((dayStart(today) - dayStart(date)) / 86400000);
+    if (days === 0) return time;
+    return `${new Intl.DateTimeFormat(lang, { weekday: "short" }).format(date)} ${time}`;
+  }
+
+  _scrubAt(r, clientX) {
+    const svg = r.plot.querySelector("svg");
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    this._scrubAll(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)));
+  }
+
+  /**
+   * All graphs share the same time axis, so the pointer on any graph shows every row
+   * at that same moment (0 = start of the period, 1 = now).
+   */
+  _scrubAll(frac) {
+    if (this._scrubPos === undefined) this._lockNameColumn(true);
+    this._scrubPos = frac;
+    this._scrubStamp = (this._scrubStamp || 0) + 1;
+    for (const r of this._rows || []) this._scrubFrac(r, frac);
+  }
+
+  /** Shows one row's value at a horizontal position of the graph. */
+  _scrubFrac(r, frac) {
+    const svg = r.plot.querySelector("svg");
+    const st = this._hass && this._hass.states[r.cfg.entity];
+    if (!svg || !st || !r.raw || !r.scale || r.scale.end === undefined) {
+      r.row.classList.remove("scrubbing"); // nothing to show for this row (no data, not found)
+      return;
+    }
+    const { min, max, pad, H, start, end } = r.scale;
+    const t = start + frac * (end - start);
+    const rect = svg.getBoundingClientRect();
+    const box = r.graph.getBoundingClientRect();
+    const left = rect.left - box.left + frac * rect.width;
+    r.cursor.style.left = `${left}px`;
+    r.cursor.style.top = `${rect.top - box.top}px`;
+    r.cursor.style.height = `${rect.height}px`;
+
+    const base = r.cfg.color || this._config.color;
+    const lineValue = this._lineValueAt(r.drawn || [], t);
+    r.dot.classList.toggle("on", Number.isFinite(lineValue));
+    if (Number.isFinite(lineValue)) {
+      const y = pad + (1 - (lineValue - min) / (max - min)) * (H - pad * 2);
+      r.dot.style.left = `${left}px`;
+      r.dot.style.top = `${rect.top - box.top + (y / H) * rect.height}px`;
+      r.dot.style.background = this._resolveColor(sparklineThresholdColor(r.cfg.thresholds, lineValue) || base);
+    }
+
+    const point = this._pointAt(r.raw, t);
+    const value = point ? point.v : NaN;
+    r.state.textContent = this._formatState(st, Number.isFinite(value) ? point.s : "unavailable");
+    const color = Number.isFinite(value) ? sparklineThresholdColor(r.cfg.thresholds, value) : undefined;
+    r.value.style.color = color ? this._resolveColor(color) : "";
+    r.secondary.textContent = this._formatTime(t);
+    r.row.classList.add("scrubbing");
+  }
+
+  /**
+   * While values under the pointer are shown, the name column keeps its width: the time text
+   * must not widen it, otherwise the graphs would shift under the pointer.
+   */
+  _lockNameColumn(lock) {
+    const rows = this._rows || [];
+    const width = lock && rows.length ? rows[0].info.getBoundingClientRect().width : 0;
+    for (const r of rows) r.info.style.width = lock && width ? `${width}px` : "";
+  }
+
+  _endScrub() {
+    clearTimeout(this._endTimer);
+    if (this._scrubPos === undefined) return;
+    this._scrubPos = undefined;
+    this._lockNameColumn(false);
+    for (const r of this._rows || []) {
+      r.downX = undefined;
+      r.row.classList.remove("scrubbing");
+    }
+    this._update(); // back to the current values and "x minutes ago"
   }
 
   _relTime(iso) {
@@ -976,6 +1318,16 @@ class SparklineEntitiesCard extends HTMLElement {
     return sparklineConfigForm();
   }
 
+  /**
+   * show_extremes is off by default, like the other "show_" options. For compatibility the
+   * older hide_extremes still works when show_extremes is not set (hide_extremes: false → shown).
+   */
+  static _showExtremes(config) {
+    if (config.show_extremes !== undefined) return config.show_extremes === true;
+    if (config.hide_extremes !== undefined) return config.hide_extremes !== true;
+    return false;
+  }
+
   static getStubConfig(hass) {
     const temps = Object.keys(hass.states)
       .filter((id) => id.startsWith("sensor.") && hass.states[id].attributes.device_class === "temperature")
@@ -983,6 +1335,7 @@ class SparklineEntitiesCard extends HTMLElement {
     return {
       title: sparklineT("stub_title", sparklineLanguage(hass)),
       hours: 24,
+      show_extremes: true, // new cards start with minimum and maximum on
       entities: temps.map((entity) => ({ entity })),
     };
   }

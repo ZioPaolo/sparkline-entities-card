@@ -13,7 +13,7 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 | --- | --- |
 | ![Sparkline Entities Card, light theme](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/screenshot-light.png) | ![Sparkline Entities Card, dark theme](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/screenshot-dark.png) |
 
-<sub>Screenshots rendered from the card's code with sample data.</sub>
+<sub>Screenshots rendered from the card's code with sample data, using the [full example](#full-example) below: color thresholds, minimum and maximum, average line and trend arrows.</sub>
 
 **In a real dashboard** — Italian interface, with color thresholds:
 
@@ -22,15 +22,17 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 ## Features
 
 - One row per entity: icon, name, last update, sparkline, current value
-- Optional minimum and maximum of the period next to each graph
+- **Value under the pointer**: hover any graph (or drag a finger along it) to read every row's value at that moment — all graphs share the same time axis, so rooms compare at a glance
 - Optional **color thresholds**: the graph and the current value change color with the value (e.g. blue when cold, green when comfortable, orange when warm)
+- Optional **minimum and maximum** of the period next to each graph
+- Optional **average line**: a dashed line at the time-weighted average of the period
+- Optional **trend arrow** next to the value: rising, falling or stable compared with one hour ago
 - **Live updates**: history is streamed from Home Assistant the same way the built-in history graphs do it — no polling, no missed values
-- Graph breaks where the sensor was unavailable
-- Large histories are averaged down to about 120 points per graph
+- Graph breaks where the sensor was unavailable; long histories (even hundreds of thousands of values) are averaged down to about 120 points per graph
+- Values, units and decimals formatted exactly like Home Assistant does, following your profile's number and time format
 - Graphs stay aligned across rows; min/max are hidden automatically on very narrow cards
 - Visual editor based on Home Assistant's built-in form (`getConfigForm`), with drag-and-drop reordering
-- Theme aware: uses Home Assistant theme variables and colors
-- Keyboard accessible: rows can be focused with Tab and opened with Enter/Space
+- Theme aware (light and dark), keyboard accessible (Tab, then Enter/Space opens the details)
 - Multi-language: English, Italian, German, French, Spanish, Dutch (see [Translations](#translations))
 
 ## Installation
@@ -68,6 +70,7 @@ Add the card from the dashboard editor (search for "Sparkline") and use the visu
 type: custom:sparkline-entities-card
 title: Temperature
 hours: 24
+show_extremes: true
 entities:
   - entity: sensor.living_room_temperature
     name: Living room
@@ -84,10 +87,15 @@ entities:
 | --------------- | ------- | --------- | -------------------------------------------------------------------- |
 | `entities`      | list    | required  | Entities to show (see below)                                         |
 | `title`         | string  |           | Card title                                                           |
-| `hours`         | number  | `24`      | Hours of history shown in the graphs (the editor allows 1–168)       |
+| `hours`         | number  | `24`      | Hours of history shown in the graphs (the editor allows 1–168). Longer periods load more data; Home Assistant keeps 10 days of history by default |
 | `color`         | string  | `primary` | Graph color: a Home Assistant color name (`red`, `blue`, `primary`…) or any CSS color (`#ff9800`, `rgb(…)`) |
-| `hide_extremes` | boolean | `false`   | Hide the minimum and maximum next to the graphs                      |
+| `show_extremes` | boolean | `false`   | Minimum and maximum of the period next to the graphs (on for new cards added from the card picker) |
+| `show_average`  | boolean | `false`   | Dashed line at the time-weighted average of the period               |
+| `show_trend`    | boolean | `false`   | Trend arrow next to the value (see [Trend arrow](#trend-arrow))       |
 | `thresholds`    | list    |           | Color thresholds for all rows (see [Color thresholds](#color-thresholds)) |
+
+> [!NOTE]
+> Earlier versions used `hide_extremes` instead. It still works on the dashboard (`hide_extremes: false` shows minimum and maximum), but the visual editor asks you to replace it with `show_extremes`.
 
 ### Entity options
 
@@ -100,6 +108,50 @@ entities:
 | `thresholds` | list | card `thresholds` | Color thresholds for this row only; they replace the card's |
 
 Numeric entities from the `sensor`, `input_number` and `number` domains are supported.
+
+### Full example
+
+The configuration used for the screenshots at the top of this page:
+
+```yaml
+type: custom:sparkline-entities-card
+title: Temperature
+hours: 24
+show_extremes: true
+show_average: true
+show_trend: true
+thresholds:
+  - from: 0
+    color: blue
+  - from: 19
+    color: green
+  - from: 22
+    color: orange
+entities:
+  - entity: sensor.living_room_temperature
+    name: Living room
+    icon: mdi:sofa
+  - entity: sensor.kitchen_temperature
+    name: Kitchen
+    icon: mdi:silverware-fork-knife
+  - entity: sensor.bedroom_temperature
+    name: Bedroom
+    icon: mdi:bed
+  - entity: sensor.office_temperature
+    name: Office
+    icon: mdi:desk
+  - entity: sensor.outdoor_temperature
+    name: Outdoor
+    icon: mdi:tree
+    thresholds:          # own thresholds for this row
+      - from: 0
+        color: light-blue
+      - from: 8
+        color: amber
+  - entity: sensor.garage_temperature
+    name: Garage
+    icon: mdi:garage
+```
 
 ### Color thresholds
 
@@ -129,13 +181,23 @@ entities:
 - Below the lowest threshold the graph uses the normal graph `color` and the value keeps the normal text color.
 - An entity's own `thresholds` replace the card's for that row; an empty list uses the card's.
 - Thresholds can be set in the visual editor too, for the whole card and inside each entity.
-- The screenshots at the top of this page use the thresholds of this example.
+
+### Reading the graph
+
+![Value under the pointer](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/pointer-light.png)
+
+- **Value under the pointer**: move the mouse over any graph and every row shows its value at that same moment, with the time in place of "x minutes ago" (12 or 24 hours, as set in your profile) — all graphs share the same time axis, so you can compare rooms at a glance. On a phone, drag a finger sideways along a graph; a simple tap still opens the entity's details.
+- **Average line** (`show_average: true`): every value counts for as long as it stayed valid, so a long stable period weighs more than a few quick readings; periods when the sensor was unavailable are left out.
+
+### Trend arrow
+
+With `show_trend: true` an arrow next to the value compares it with one hour ago: ↗ rising, ↘ falling, → stable. The value counts as stable when it changed by less than two steps of the sensor's display precision — 0.2 °C for a temperature shown with one decimal, 2 W for a power sensor shown without decimals — so tiny sensor noise doesn't flip the arrow. Hover the arrow to see the exact change.
 
 ## How it works
 
-The card subscribes to Home Assistant's `history/stream` WebSocket command — the same mechanism used by the built-in history graphs. Home Assistant first sends the history of the selected period, then pushes every new value as it happens. There is a single subscription per card; it is closed when the card leaves the page and re-created automatically after a reconnection.
+The card subscribes to Home Assistant's `history/stream` WebSocket command — the same mechanism used by the built-in history graphs. Home Assistant first sends the history of the selected period, then pushes every new value as it happens. There is a single subscription per card; it is closed when the card leaves the page, re-created automatically after a reconnection, and retried after 30 seconds if it fails (for example while Home Assistant is restarting).
 
-Graphs are drawn as lightweight inline SVG. Minimum and maximum are computed on the full data, not on the averaged points.
+Graphs are drawn as lightweight inline SVG, redrawn at most once per frame however fast the sensors update. Minimum, maximum and average are computed on the full data, not on the averaged points. Values are formatted by Home Assistant itself, so units, decimals and number format match the rest of your dashboard.
 
 ## Translations
 
@@ -157,7 +219,7 @@ Sensor values, relative times ("5 minutes ago") and numbers are formatted by Hom
 All texts are in the `SPARKLINE_TRANSLATIONS` table near the top of `sparkline-entities-card.js`.
 
 1. Copy the `en` block and name it with your language code as used by Home Assistant (for example `pt` or `pt-br`).
-2. Translate the values. Keep `{entity}` and the YAML snippets (`'entities'`, `'- entity: sensor.xxx'`, `'hide_extremes: true'`) unchanged.
+2. Translate the values. Keep `{entity}` and the YAML snippets (`'entities'`, `'- entity: sensor.xxx'`, `'show_extremes: true'`) unchanged.
 3. Open a pull request. The tests check that every language has all the keys.
 
 Corrections to the existing translations are very welcome too.
@@ -166,7 +228,8 @@ Corrections to the existing translations are very welcome too.
 
 - Requires the `history` integration (enabled by default).
 - The visual editor uses `getConfigForm` and the `object` selector with a list of items; a recent Home Assistant version is required.
-- The layout uses CSS `subgrid` (Chrome/Edge 117+, Safari 16+, Firefox 71+); older browsers get a fallback layout.
+- Browsers: Chrome/Edge 80+, Firefox 78+, Safari 14+ (iOS/iPadOS 14+, including the Home Assistant Companion app), so older wall-mounted tablets work too.
+- The aligned layout uses CSS `subgrid` (Chrome/Edge 117+, Safari 16+, Firefox 71+); older browsers get a fallback layout where graphs may not line up exactly.
 
 ## Development
 

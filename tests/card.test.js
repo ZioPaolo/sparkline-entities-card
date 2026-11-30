@@ -54,7 +54,8 @@ function makeHass(conn, states) {
     language: "it",
     locale: { language: "it" },
     states,
-    formatEntityState: (st) => (st.state === "unavailable" ? "Non disponibile" : `${String(st.state).replace(".", ",")} °C`),
+    // like Home Assistant: formatEntityState(stateObj, state?) formats any value of that entity
+    formatEntityState: (st, state = st.state) => (state === "unavailable" ? "Non disponibile" : `${String(state).replace(".", ",")} °C`),
   };
 }
 const stateObj = (id, state, name) => ({
@@ -91,6 +92,7 @@ const stateObj = (id, state, name) => ({
   card.setConfig({
     title: "Temperatura",
     refresh_minutes: 5, // old option: must be ignored
+    show_extremes: true,
     entities: [
       { entity: "sensor.sala", name: "Sala" },
       { entity: "sensor.camera", name: "Camera" },          // does not exist
@@ -123,7 +125,8 @@ const stateObj = (id, state, name) => ({
   ok(sala.querySelector(".extremes .max").textContent.includes("19,8"), "Sala maximum 19,8");
   ok(sala.querySelector(".extremes .min").textContent.includes("18,0"), "Sala minimum 18,0 (value at window start)");
   ok(rows[1].querySelector(".secondary").textContent.includes("sensor.camera"), "Camera: shows the missing ID");
-  ok(rows[1].querySelector(".graph").innerHTML === "", "Camera: no graph");
+  ok(!rows[1].querySelector(".graph svg"), "Camera: no graph");
+  ok(rows[1].classList.contains("notfound") && rows[1].querySelector(".secondary").title.includes("sensor.camera"), "Camera: 'not found' row marked, full text on hover");
   const cucinaLine = rows[2].querySelector(".graph svg path[stroke-width]").getAttribute("d");
   ok((cucinaLine.match(/M/g) || []).length === 2, "Cucina: line breaks where it was unavailable");
   const garageLine = rows[3].querySelector(".graph svg path[stroke-width]").getAttribute("d");
@@ -136,7 +139,7 @@ const stateObj = (id, state, name) => ({
 
   // live value
   conn.push("sensor.sala", "21.3", now());
-  await sleep(5);
+  await sleep(40); // redraws are grouped per frame
   ok(sala.querySelector(".extremes .max").textContent.includes("21,3"), "new value from the stream: maximum updated live");
 
   // hass update without entity changes: no new subscriptions
@@ -242,7 +245,7 @@ const stateObj = (id, state, name) => ({
   ok(!w.customElements.get("sparkline-entities-card-editor"), "no custom editor registered");
   const form = Card.getConfigForm();
   const names = JSON.stringify(form.schema);
-  ok(!names.includes("refresh") && !names.includes("show_extremes"), "schema without obsolete options");
+  ok(!names.includes("refresh") && !names.includes("hide_extremes") && names.includes('"show_extremes"'), "schema: show_extremes switch, no obsolete options");
   const entField = form.schema.find((f) => f.name === "entities");
   const obj = entField.selector.object;
   ok(obj.multiple === true && obj.reorder !== false, "entity list is multiple and reorderable");
@@ -253,13 +256,18 @@ const stateObj = (id, state, name) => ({
   ok(!throws({ entities: [{ entity: "sensor.a" }] }), "normal config: visual editor available");
   ok(!throws({ entities: [{ entity: "sensor.a" }], refresh_minutes: 5 }), "old refresh_minutes: tolerated");
   ok(throws({ entities: ["sensor.a"] }), "items written as plain strings: back to YAML with a message");
-  ok(throws({ entities: [], show_extremes: false }), "show_extremes: back to YAML with a message");
+  ok(!throws({ entities: [], show_extremes: true }), "show_extremes: visual editor available");
+  ok(throws({ entities: [], hide_extremes: false }), "older hide_extremes: YAML with a message to replace it (the switch would look wrong)");
 
   console.log("\nMin/max compatibility");
-  const mk = (cfg) => { const c = w.document.createElement("sparkline-entities-card"); c.setConfig(cfg); c.hass = makeHass(makeConnection(), states); return c.hasAttribute("no-extremes"); };
-  ok(mk({ entities: [{ entity: "sensor.sala" }] }) === false, "default: minimum and maximum visible");
-  ok(mk({ entities: [{ entity: "sensor.sala" }], hide_extremes: true }) === true, "hide_extremes: true hides them");
-  ok(mk({ entities: [{ entity: "sensor.sala" }], show_extremes: false }) === true, "old show_extremes: false still works");
+  const mk = (cfg) => { const c = w.document.createElement("sparkline-entities-card"); c.setConfig(cfg); c.hass = makeHass(makeConnection(), states); return !c.hasAttribute("no-extremes"); };
+  const one = [{ entity: "sensor.sala" }];
+  ok(mk({ entities: one }) === false, "default: hidden, like the other 'show_' options");
+  ok(mk({ entities: one, show_extremes: true }) === true, "show_extremes: true shows them");
+  ok(mk({ entities: one, hide_extremes: false }) === true, "older hide_extremes: false still shows them (existing dashboards)");
+  ok(mk({ entities: one, hide_extremes: true }) === false, "older hide_extremes: true still hides them");
+  ok(mk({ entities: one, show_extremes: false, hide_extremes: false }) === false, "both set: show_extremes wins");
+  ok(Card.getStubConfig(makeHass(makeConnection(), states)).show_extremes === true, "new cards from the card picker start with them on");
 
   console.log("\nColor thresholds");
   const TH = w2.__t.sparklineThresholds;
@@ -333,6 +341,316 @@ const stateObj = (id, state, name) => ({
   ok(!thThrows({ thresholds: [{ from: 1, color: "red" }], entities: [{ entity: "sensor.a", thresholds: [] }] }), "editor: valid thresholds accepted");
   ok(thThrows({ thresholds: { from: 1 }, entities: [] }) && thThrows({ entities: [{ entity: "sensor.a", thresholds: "red" }] }), "editor: thresholds not a list → YAML with message");
 
+  console.log("\nAverage line");
+  const W2 = w2.document.createElement("sparkline-entities-card");
+  const H1 = 3600 * 1000;
+  ok(Math.abs(W2._average([{ t: 0, v: 10 }, { t: 3 * H1, v: 20 }, { t: 4 * H1, v: 20 }]) - 12.5) < 1e-9, "time-weighted: 10 for 3 h + 20 for 1 h → 12.5 (a plain mean would say 16.7)");
+  ok(Math.abs(W2._average([{ t: 0, v: 10 }, { t: H1, v: NaN }, { t: 3 * H1, v: 20 }, { t: 4 * H1, v: 20 }]) - 15) < 1e-9, "gaps (sensor unavailable) are left out");
+  ok(Number.isNaN(W2._average([{ t: 0, v: NaN }, { t: H1, v: NaN }])), "no valid data → no average");
+
+  const avConn = makeConnection();
+  const tNow = now();
+  avConn.history["sensor.sala"] = [{ s: "18.0", lu: tNow - 24 * 3600 }, { s: "20.0", lu: tNow - 6 * 3600 }];
+  const avCard = w.document.createElement("sparkline-entities-card");
+  avCard.setConfig({ show_average: true, entities: [{ entity: "sensor.sala" }] });
+  avCard.hass = makeHass(avConn, { "sensor.sala": stateObj("sensor.sala", "20.0", "Sala") });
+  w.document.body.appendChild(avCard);
+  await sleep(30);
+  const avLine = avCard.shadowRoot.querySelector("line.average");
+  ok(avLine && avLine.getAttribute("stroke-dasharray"), "show_average: dashed line drawn");
+  // 18 for 18 h, 20 for 6 h → 18.5; graph range 18–20 → y = 3 + (1 - 0.25) * 38 = 31.5
+  ok(Math.abs(parseFloat(avLine.getAttribute("y1")) - 31.5) < 0.05, "line at the time-weighted average (18.5 → y 31.5)");
+  avCard.remove();
+  const noAv = w.document.createElement("sparkline-entities-card");
+  noAv.setConfig({ entities: [{ entity: "sensor.sala" }] });
+  noAv.hass = makeHass(avConn, { "sensor.sala": stateObj("sensor.sala", "20.0", "Sala") });
+  w.document.body.appendChild(noAv);
+  await sleep(30);
+  ok(!noAv.shadowRoot.querySelector("line.average"), "off by default");
+  noAv.remove();
+
+  console.log("\nTrend arrow");
+  const trendCard = async (hist, state, extraHass = {}) => {
+    const c = makeConnection();
+    c.history["sensor.sala"] = hist;
+    const card = w.document.createElement("sparkline-entities-card");
+    card.setConfig({ show_trend: true, entities: [{ entity: "sensor.sala" }] });
+    card.hass = { ...makeHass(c, { "sensor.sala": stateObj("sensor.sala", state, "Sala") }), ...extraHass };
+    w.document.body.appendChild(card);
+    await sleep(30);
+    const el = card.shadowRoot.querySelector(".trend");
+    const res = { on: el.classList.contains("on"), dir: el.dataset.direction, title: el.title };
+    card.remove();
+    return res;
+  };
+  let tr1 = await trendCard([{ s: "18.9", lu: tNow - 3 * 3600 }, { s: "19.4", lu: tNow - 600 }], "19.4");
+  ok(tr1.on && tr1.dir === "up", "rising: 18.9 one hour ago → 19.4 now");
+  ok(tr1.title === "+0,5 °C nell'ultima ora", `tooltip with the change: "${tr1.title}"`);
+  tr1 = await trendCard([{ s: "19.4", lu: tNow - 3 * 3600 }, { s: "18.9", lu: tNow - 600 }], "18.9");
+  ok(tr1.on && tr1.dir === "down" && tr1.title.startsWith("−0,5"), "falling (typographic minus)");
+  tr1 = await trendCard([{ s: "19.2", lu: tNow - 3 * 3600 }, { s: "19.3", lu: tNow - 600 }], "19.3");
+  ok(tr1.dir === "stable", "0.1 with one decimal → stable");
+  tr1 = await trendCard([{ s: "19.1", lu: tNow - 3 * 3600 }, { s: "19.3", lu: tNow - 600 }], "19.3");
+  ok(tr1.dir === "up", "0.2 with one decimal → no longer stable");
+  tr1 = await trendCard([{ s: "19.0", lu: tNow - 3 * 3600 }, { s: "20.5", lu: tNow - 600 }], "20.5", { entities: { "sensor.sala": { display_precision: 0 } } });
+  ok(tr1.dir === "stable", "display precision 0 (from Home Assistant): +1.5 is under 2 steps → stable");
+  tr1 = await trendCard([{ s: "19.0", lu: tNow - 3 * 3600 }, { s: "21.5", lu: tNow - 600 }], "21.5", { entities: { "sensor.sala": { display_precision: 0 } } });
+  ok(tr1.dir === "up" && tr1.title === "+3 °C nell'ultima ora", "display precision 0: +2.5 → rising, shown without decimals");
+  tr1 = await trendCard([{ s: "19.4", lu: tNow - 1800 }], "19.4");
+  ok(!tr1.on, "no data from one hour ago → no arrow");
+  tr1 = await trendCard([{ s: "18.9", lu: tNow - 3 * 3600 }, { s: "19.4", lu: tNow - 600 }], "unavailable");
+  ok(!tr1.on, "sensor unavailable → no arrow");
+
+  console.log("\nValue under the pointer");
+  const scConn = makeConnection();
+  scConn.history["sensor.sala"] = [{ s: "18.0", lu: tNow - 24 * 3600 }, { s: "19.5", lu: tNow - 12 * 3600 }, { s: "20.0", lu: tNow - 3600 }];
+  const scCard = w.document.createElement("sparkline-entities-card");
+  scConn.history["sensor.cucina"] = [{ s: "21.0", lu: tNow - 24 * 3600 }, { s: "17.5", lu: tNow - 9 * 3600 }];
+  scCard.setConfig({
+    show_trend: true,
+    thresholds: [{ from: 0, color: "blue" }, { from: 19, color: "green" }],
+    entities: [{ entity: "sensor.sala" }, { entity: "sensor.cucina" }, { entity: "sensor.missing" }],
+  });
+  scCard.hass = makeHass(scConn, {
+    "sensor.sala": stateObj("sensor.sala", "20.0", "Sala"),
+    "sensor.cucina": stateObj("sensor.cucina", "17.5", "Cucina"),
+  });
+  w.document.body.appendChild(scCard);
+  await sleep(30);
+  const scRow = scCard.shadowRoot.querySelector(".row");
+  const [scRow2, scRow3] = [...scCard.shadowRoot.querySelectorAll(".row")].slice(1);
+  scCard._scrubAll(0.25); // 18 hours ago
+  ok(scRow.classList.contains("scrubbing"), "pointer on the graph: row shows a past value");
+  ok(scRow.querySelector(".state").textContent === "18,0 °C", "value at that time (18.0, recorded 24 h ago)");
+  ok(scRow.querySelector(".value").style.color.includes("--blue-color"), "value colored by its threshold");
+  ok(/\d{2}[:.]\d{2}/.test(scRow.querySelector(".secondary").textContent), `time shown instead of "x minutes ago": "${scRow.querySelector(".secondary").textContent}"`);
+  ok(scRow2.classList.contains("scrubbing") && scRow2.querySelector(".state").textContent === "21,0 °C", "every row shows its value at that same moment (Cucina 18 h ago → 21.0)");
+  ok(scRow2.querySelector(".value").style.color.includes("--green-color"), "each row colored by its own value (21.0 → green)");
+  ok(scRow2.querySelector(".secondary").textContent === scRow.querySelector(".secondary").textContent, "same time shown on every row");
+  ok(!scRow3.classList.contains("scrubbing"), "a row without data (entity not found) stays as it is");
+  ok(scRow.querySelector(".trend").classList.contains("on"), "trend arrows stay visible");
+  scCard._scrubAll(0.75); // 6 hours ago
+  ok(scRow.querySelector(".state").textContent === "19,5 °C" && scRow.querySelector(".value").style.color.includes("--green-color"), "moving: 6 h ago → 19.5, green");
+  ok(scRow2.querySelector(".state").textContent === "17,5 °C" && scRow2.querySelector(".value").style.color.includes("--blue-color"), "moving: Cucina 6 h ago → 17.5, blue");
+  ok(scRow.querySelector(".dot").classList.contains("on") && scRow2.querySelector(".dot").classList.contains("on"), "a dot on every line");
+  scCard._endScrub();
+  ok(!scRow.classList.contains("scrubbing") && scRow.querySelector(".state").textContent === "20,0 °C", "pointer gone: back to the current value");
+  ok(!scRow2.classList.contains("scrubbing") && scRow2.querySelector(".state").textContent === "17,5 °C", "…on every row");
+  ok(/fa|ago/.test(scRow.querySelector(".secondary").textContent), "and back to \"x minutes ago\"");
+
+  const fmtCard = scCard; // Italian locale from makeHass
+  const prevDay = fmtCard._formatTime(Date.now() - 30 * 3600 * 1000);
+  ok(/^\S+ \d{2}[:.]\d{2}$/.test(prevDay) && !/ieri|yesterday/.test(prevDay), `earlier days: short weekday + time ("${prevDay}"), so it fits the column`);
+  scCard._scrubAll(0.4);
+  scCard._endScrub();
+  ok([...scCard.shadowRoot.querySelectorAll(".info")].every((i) => i.style.width === ""), "name column width released after the view");
+
+  // moving from one graph to another: "left the first" may arrive after "moved on the second"
+  const graphs = scCard.shadowRoot.querySelectorAll(".graph");
+  const mev = (type) => { const e = new w.Event(type, { bubbles: true }); e.clientX = 0; e.pointerType = "mouse"; return e; };
+  scCard._scrubAll(0.5);
+  graphs[1].dispatchEvent(mev("pointerleave"));
+  scCard._scrubAll(0.6); // pointer already on the next graph
+  await sleep(200);
+  ok(scRow.classList.contains("scrubbing") && scRow2.classList.contains("scrubbing"), "moving between graphs: the view continues (no reset)");
+  graphs[0].dispatchEvent(mev("pointerleave"));
+  ok(scRow.classList.contains("scrubbing"), "leaving: still shown for a brief moment…");
+  await sleep(200);
+  ok(!scRow.classList.contains("scrubbing") && !scRow2.classList.contains("scrubbing"), "…then back to the current values");
+
+  // a finger dragged along the graph shows values and must not open the dialog
+  let opened = 0;
+  scCard.addEventListener("hass-more-info", () => opened++);
+  const pev = (type, x, pointerType = "touch") => {
+    const e = new w.Event(type, { bubbles: true });
+    e.clientX = x;
+    e.pointerType = pointerType;
+    return e;
+  };
+  const g = scRow.querySelector(".graph");
+  g.dispatchEvent(pev("pointerdown", 10));
+  g.dispatchEvent(pev("pointermove", 60));
+  g.dispatchEvent(pev("pointerup", 60));
+  scRow.click();
+  ok(opened === 0, "drag on the graph: no dialog");
+  scRow.click();
+  ok(opened === 1, "a normal tap afterwards: dialog opens");
+  g.dispatchEvent(pev("pointerdown", 10));
+  g.dispatchEvent(pev("pointerup", 12));
+  scRow.click();
+  ok(opened === 2, "a tap on the graph (no drag): dialog opens");
+  g.dispatchEvent(pev("pointermove", 30, "mouse"));
+  scRow.click();
+  ok(opened === 3, "mouse: hovering never blocks the click");
+  scCard.remove();
+
+  console.log("\nEditor: average and trend");
+  const avForm = w2.__t.sparklineConfigForm("it");
+  const names2 = JSON.stringify(avForm.schema);
+  ok(names2.includes('"show_average"') && names2.includes('"show_trend"'), "on/off switches in the editor");
+  ok(avForm.computeLabel({ name: "show_average" }) === "Mostra linea della media" && avForm.computeHelper({ name: "show_trend" }).includes("un'ora fa"), "labels and helpers (it)");
+
+  console.log("\nCode review fixes");
+  // 1. no lookbehind in the source (Safari < 16.4 would not load the file at all)
+  ok(!/\(\?<[!=]/.test(code), "no regular-expression lookbehind (older iPads can load the card)");
+  const W3 = new JSDOM(`<body></body>`, { runScripts: "outside-only" }).window;
+  W3.eval(code + "\nwindow.__r = { VALID_ENTITY_ID, sparklineRange };");
+  const VID = W3.__r.VALID_ENTITY_ID;
+  ok(["sensor.sala", "a.b", "sensor_x.y_1"].every((id) => VID.test(id)) &&
+     !["_a.b", "a_.b", "a._b", "a.b_", "a.b__c", "Sensor.a", "a-b.c", "a.", ".a"].some((id) => VID.test(id)), "entity ID rule unchanged");
+
+  // 2. very long histories: no "Maximum call stack size exceeded"
+  const big = Array.from({ length: 300000 }, (_, i) => ({ t: i, v: Math.sin(i / 1000) * 10, s: "x" }));
+  big[123456].v = 100; // the record
+  big[200000].v = -100;
+  let rangeOk = false;
+  try { const rg = W3.__r.sparklineRange(big); rangeOk = rg.max === 100 && rg.min === -100 && rg.maxPoint === big[123456] && rg.minPoint === big[200000]; } catch (e) { rangeOk = false; }
+  ok(rangeOk, "300,000 values: range computed without crashing");
+  const bigConn = makeConnection();
+  bigConn.history["sensor.sala"] = Array.from({ length: 200000 }, (_, i) => ({ s: (18 + (i % 50) / 10).toFixed(1), lu: now() - 23 * 3600 + i * 0.4 }));
+  const bigCard = w.document.createElement("sparkline-entities-card");
+  bigCard.setConfig({ show_extremes: true, show_average: true, show_trend: true, entities: [{ entity: "sensor.sala" }] });
+  bigCard.hass = makeHass(bigConn, { "sensor.sala": stateObj("sensor.sala", "19.0", "Sala") });
+  const origErr = console.error; let pageErr = null; console.error = (e) => { pageErr = e; };
+  w.document.body.appendChild(bigCard);
+  await sleep(300);
+  console.error = origErr;
+  const bigRow = bigCard.shadowRoot.querySelector(".row");
+  ok(!pageErr && bigRow.querySelector(".graph svg") && bigRow.querySelector(".extremes .max").textContent.includes("22,9"), "a sensor with 200,000 values in 24 h: graph, average and min/max drawn");
+  bigCard.remove();
+
+  // 3. drag ended without a click (e.g. by scrolling): the next tap still opens the dialog
+  const tapCard = w.document.createElement("sparkline-entities-card");
+  tapCard.setConfig({ entities: [{ entity: "sensor.sala" }] });
+  tapCard.hass = makeHass(scConn, { "sensor.sala": stateObj("sensor.sala", "20.0", "Sala") });
+  w.document.body.appendChild(tapCard);
+  await sleep(30);
+  let taps = 0;
+  tapCard.addEventListener("hass-more-info", () => taps++);
+  const tRow = tapCard.shadowRoot.querySelector(".row");
+  const tG = tRow.querySelector(".graph");
+  tG.dispatchEvent(pev("pointerdown", 10));
+  tG.dispatchEvent(pev("pointermove", 80));
+  tG.dispatchEvent(pev("pointercancel", 80)); // the browser took over (scroll): no click follows
+  tG.dispatchEvent(pev("pointerdown", 30));
+  tG.dispatchEvent(pev("pointerup", 31));
+  tRow.click();
+  ok(taps === 1, "after a cancelled drag, the next tap opens the dialog");
+  tapCard.remove();
+
+  // 4. formatEntityState called with one argument only (works on every Home Assistant version)
+  const oneArgConn = makeConnection();
+  oneArgConn.history["sensor.sala"] = [{ s: "18.0", lu: now() - 24 * 3600 }, { s: "19.5", lu: now() - 12 * 3600 }];
+  const oneArg = w.document.createElement("sparkline-entities-card");
+  oneArg.setConfig({ entities: [{ entity: "sensor.sala" }] });
+  const oneHass = makeHass(oneArgConn, { "sensor.sala": stateObj("sensor.sala", "19.5", "Sala") });
+  oneHass.formatEntityState = (st) => `${String(st.state).replace(".", ",")} °C`; // ignores any 2nd argument
+  oneArg.hass = oneHass;
+  w.document.body.appendChild(oneArg);
+  await sleep(30);
+  oneArg._scrubAll(0.25);
+  ok(oneArg.shadowRoot.querySelector(".state").textContent === "18,0 °C", "value under the pointer correct even with the one-argument formatEntityState");
+  oneArg._endScrub();
+  oneArg.remove();
+
+  // 5. min/max and 6. trend change use Home Assistant's formatting (here: integer watts)
+  const wConn = makeConnection();
+  wConn.history["sensor.power"] = [{ s: "1200", lu: now() - 3 * 3600 }, { s: "1834", lu: now() - 600 }];
+  const wCard = w.document.createElement("sparkline-entities-card");
+  wCard.setConfig({ show_extremes: true, show_trend: true, entities: [{ entity: "sensor.power" }] });
+  const wSt = { entity_id: "sensor.power", state: "1834", last_updated: new Date().toISOString(), attributes: { unit_of_measurement: "W", friendly_name: "Power" } };
+  const wHass = makeHass(wConn, { "sensor.power": wSt });
+  wHass.formatEntityState = (st) => `${Number(st.state).toLocaleString("it-IT")} W`;
+  wCard.hass = wHass;
+  w.document.body.appendChild(wCard);
+  await sleep(30);
+  const wRow = wCard.shadowRoot.querySelector(".row");
+  ok(wRow.querySelector(".extremes .max").textContent === "▲ 1834 W" && wRow.querySelector(".extremes .min").textContent === "▼ 1200 W", `min/max formatted by Home Assistant ("${wRow.querySelector(".extremes .max").textContent}", no forced decimal)`);
+  ok(wRow.querySelector(".trend").title === "+634 W nell'ultima ora", `trend change formatted by Home Assistant ("${wRow.querySelector(".trend").title}")`);
+  wCard.remove();
+
+  // 7. failed subscription is retried later
+  const rConn = makeConnection();
+  rConn.history["sensor.sala"] = conn.history["sensor.sala"];
+  let failNext = true;
+  const realSub = rConn.subscribeMessage.bind(rConn);
+  rConn.subscribeMessage = async function (cb, params, opts) {
+    if (failNext) { failNext = false; this.requests.push({ params }); throw { code: "home_assistant_error" }; }
+    return realSub(cb, params, opts);
+  };
+  const rCard = w.document.createElement("sparkline-entities-card");
+  rCard.setConfig({ entities: [{ entity: "sensor.sala" }] });
+  rCard.hass = makeHass(rConn, states);
+  const ow = console.warn; console.warn = () => {};
+  w.document.body.appendChild(rCard);
+  await sleep(20);
+  console.warn = ow;
+  ok(rConn.requests.length === 1 && rCard._retryTimer, "failed subscription: a new attempt is scheduled");
+  clearTimeout(rCard._retryTimer);
+  rCard._subscribeError = undefined;
+  rCard._subscribe(); // what the timer does
+  await sleep(30);
+  ok(rConn.requests.length === 2 && rCard.shadowRoot.querySelector(".graph svg"), "the new attempt loads the history");
+  rCard.remove();
+  // a card that fails and then leaves the page must not keep a retry pending
+  const r2Conn = makeConnection();
+  r2Conn.subscribeMessage = async function () { this.requests.push({}); throw { code: "home_assistant_error" }; };
+  const r2Card = w.document.createElement("sparkline-entities-card");
+  r2Card.setConfig({ entities: [{ entity: "sensor.sala" }] });
+  r2Card.hass = makeHass(r2Conn, states);
+  const ow2 = console.warn; console.warn = () => {};
+  w.document.body.appendChild(r2Card);
+  await sleep(20);
+  console.warn = ow2;
+  const pendingId = r2Card._retryTimer;
+  const cleared = [];
+  const realClear = w.clearTimeout;
+  w.clearTimeout = (id) => { cleared.push(id); return realClear(id); };
+  r2Card.remove();
+  w.clearTimeout = realClear;
+  ok(pendingId && cleared.includes(pendingId), "card removed from the page: pending retry cancelled");
+
+  // 8. many messages → one redraw per frame
+  const fConn = makeConnection();
+  fConn.history["sensor.sala"] = [{ s: "18.0", lu: now() - 3600 }];
+  const fCard = w.document.createElement("sparkline-entities-card");
+  fCard.setConfig({ entities: [{ entity: "sensor.sala" }] });
+  fCard.hass = makeHass(fConn, { "sensor.sala": stateObj("sensor.sala", "18.0", "Sala") });
+  w.document.body.appendChild(fCard);
+  await sleep(40);
+  let draws = 0;
+  const realUpdate = fCard._update.bind(fCard);
+  fCard._update = () => { draws++; realUpdate(); };
+  for (let i = 0; i < 50; i++) fConn.push("sensor.sala", (18 + i / 100).toFixed(2), now() - 50 + i);
+  await sleep(60);
+  ok(draws >= 1 && draws <= 3, `50 live messages → ${draws} redraw(s)`);
+  fCard.remove();
+
+  // 9. 12/24 h from the profile
+  const tf = (fmt) => { const c = w.document.createElement("sparkline-entities-card"); c.setConfig({ entities: [] }); c._hass = { locale: { language: "en", time_format: fmt } }; return c._formatTime(new Date(2026, 10, 30, 15, 5).getTime()); };
+  ok(/PM/.test(tf("am_pm")) && !/PM/.test(tf("24")), `12/24 h follows the profile ("${tf("am_pm")}" / "${tf("24")}")`);
+
+  // 10. language change in the profile → redraw right away
+  const lCard = w.document.createElement("sparkline-entities-card");
+  lCard.setConfig({ entities: [{ entity: "sensor.missing" }] });
+  const lHass = makeHass(makeConnection(), {});
+  lCard.hass = lHass;
+  w.document.body.appendChild(lCard);
+  lCard.hass = { ...lHass, locale: { language: "de" }, language: "de" };
+  ok(lCard.shadowRoot.querySelector(".secondary").textContent.startsWith("Nicht gefunden"), "language changed in the profile: texts updated at once");
+  lCard.remove();
+
+  // 11. new configuration while the pointer is on a graph: clean state
+  const cCard = w.document.createElement("sparkline-entities-card");
+  cCard.setConfig({ entities: [{ entity: "sensor.sala" }] });
+  cCard.hass = makeHass(scConn, { "sensor.sala": stateObj("sensor.sala", "20.0", "Sala") });
+  w.document.body.appendChild(cCard);
+  await sleep(30);
+  cCard._scrubAll(0.3);
+  cCard.setConfig({ title: "New", entities: [{ entity: "sensor.sala" }] });
+  ok(cCard._scrubPos === undefined && !cCard.shadowRoot.querySelector(".row.scrubbing"), "configuration changed during the pointer view: clean state");
+  cCard.remove();
+
   console.log("\nTranslations");
   const T = w2.__t.SPARKLINE_TRANSLATIONS;
   const enKeys = Object.keys(T.en).sort().join();
@@ -382,12 +700,12 @@ const stateObj = (id, state, name) => ({
   try { formIt.assertConfig({ entities: ["sensor.a"] }); } catch (e) { itErr = e.message; }
   ok(itErr.startsWith("Per usare l'editor visuale"), "editor message in Italian");
   const formDe = w2.__t.sparklineConfigForm("de");
-  ok(formDe.computeLabel({ name: "hide_extremes" }) === "Minimum und Maximum ausblenden", "editor label in German");
+  ok(formDe.computeLabel({ name: "show_extremes" }) === "Minimum und Maximum anzeigen", "editor label in German");
   // unsupported language: common fields use Home Assistant's own translation
   const formPt = w2.__t.sparklineConfigForm("pt-BR");
   const fakeLocalize = (key) => ({ "ui.panel.lovelace.editor.card.generic.hours_to_show": "Horas a mostrar" }[key] || "");
   ok(formPt.computeLabel({ name: "hours" }, fakeLocalize) === "Horas a mostrar", "unsupported language: Home Assistant's label used");
-  ok(formPt.computeLabel({ name: "hide_extremes" }, fakeLocalize) === "Hide minimum and maximum", "unsupported language: card-only label in English");
+  ok(formPt.computeLabel({ name: "show_extremes" }, fakeLocalize) === "Show minimum and maximum", "unsupported language: card-only label in English");
   ok(formPt.computeLabel({ name: "" }, fakeLocalize) === undefined, "layout groups get no label");
   ok(typeof w.customCards.find((c) => c.type === "sparkline-entities-card").description === "string", "card picker description set");
 
