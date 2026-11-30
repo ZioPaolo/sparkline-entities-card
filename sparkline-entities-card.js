@@ -1,35 +1,212 @@
 /**
- * Sparkline Entities Card per Home Assistant
- * Come la scheda "Entities", ma con un mini grafico per ogni voce.
+ * Sparkline Entities Card for Home Assistant
+ * Like the built-in "Entities" card, with a mini graph (sparkline) for every entity.
+ * https://github.com/ZioPaolo/sparkline-entities-card
  *
- * Esempio:
+ * Example:
  *   type: custom:sparkline-entities-card
- *   title: Temperatura
+ *   title: Temperature
  *   hours: 24
  *   entities:
- *     - entity: sensor.temperatura_sala
- *       name: Sala
- *       icon: mdi:sofa          (facoltativo)
- *       color: red              (facoltativo)
- *   color: primary              (facoltativo, colore di tutti i grafici)
- *   hide_extremes: true         (facoltativo, nasconde minima e massima)
+ *     - entity: sensor.living_room_temperature
+ *       name: Living room
+ *       icon: mdi:sofa          (optional)
+ *       color: red              (optional)
+ *   color: primary              (optional, color of all graphs)
+ *   hide_extremes: true         (optional, hides minimum and maximum)
  *
- * Lo storico arriva con un abbonamento "history/stream", lo stesso meccanismo
- * usato dalle schede native (subscribeHistoryStatesTimeWindow nel frontend):
- * Home Assistant invia prima lo storico e poi ogni nuovo valore in tempo reale.
+ * History arrives through a "history/stream" subscription, the same mechanism
+ * used by the built-in cards (subscribeHistoryStatesTimeWindow in the frontend):
+ * Home Assistant first sends the history, then pushes every new value live.
  */
 
 const HOUR_MS = 60 * 60 * 1000;
-const MAX_POINTS = 120; // punti massimi disegnati per grafico (dopo il campionamento)
+const MAX_POINTS = 120; // maximum points drawn per graph (after downsampling)
 
-// Stessa regola di homeassistant.core.valid_entity_id: un ID non valido
-// farebbe rifiutare l'intero abbonamento al server.
+// Same rule as homeassistant.core.valid_entity_id: a single invalid ID
+// would make the server reject the whole subscription.
 const VALID_ENTITY_ID = /^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$/;
 
+/* ------------------------------------------------------------------ */
+/*  Translations                                                       */
+/* ------------------------------------------------------------------ */
+
+/*
+ * English is the fallback language.
+ * To add a language: copy the "en" block, use the language code Home Assistant
+ * uses (e.g. "pt-br" or "pt"), translate the values and keep the {placeholders}.
+ */
+const SPARKLINE_TRANSLATIONS = {
+  en: {
+    card_description: "List of entities with a mini graph of the recent history for each one",
+    stub_title: "Temperature",
+    empty_state: "Add at least one entity",
+    not_found: "Not found: {entity}",
+    error_entities_list: "'entities' must be a list",
+    error_entity_missing: "Every item in 'entities' needs an 'entity'",
+    error_editor_strings: "To use the visual editor, write every item as '- entity: sensor.xxx'",
+    error_show_extremes:
+      "'show_extremes' has been replaced: remove the line and use 'hide_extremes: true' to hide minimum and maximum",
+    label_title: "Title",
+    label_hours: "Hours to show",
+    label_color: "Graph color",
+    label_hide_extremes: "Hide minimum and maximum",
+    label_entities: "Entities",
+    helper_hours: "Empty: 24 hours",
+    helper_color: "Empty: theme primary color",
+    field_entity: "Entity",
+    field_name: "Name",
+    field_icon: "Icon",
+    field_color: "Graph color",
+  },
+  it: {
+    card_description: "Lista di entità con un mini grafico dello storico recente per ogni voce",
+    stub_title: "Temperatura",
+    empty_state: "Aggiungi almeno un'entità",
+    not_found: "Non trovata: {entity}",
+    error_entities_list: "'entities' deve essere una lista",
+    error_entity_missing: "Ogni voce in 'entities' deve avere 'entity'",
+    error_editor_strings: "Per usare l'editor visuale scrivi ogni voce come '- entity: sensor.xxx'",
+    error_show_extremes:
+      "'show_extremes' è stato sostituito: togli la riga e usa 'hide_extremes: true' per nascondere minima e massima",
+    label_title: "Titolo",
+    label_hours: "Ore di storico",
+    label_color: "Colore grafico",
+    label_hide_extremes: "Nascondi minima e massima",
+    label_entities: "Entità",
+    helper_hours: "Se vuoto: 24 ore",
+    helper_color: "Se vuoto: colore principale del tema",
+    field_entity: "Entità",
+    field_name: "Nome",
+    field_icon: "Icona",
+    field_color: "Colore grafico",
+  },
+  de: {
+    card_description: "Liste von Entitäten mit einem Mini-Diagramm des Verlaufs für jede Entität",
+    stub_title: "Temperatur",
+    empty_state: "Füge mindestens eine Entität hinzu",
+    not_found: "Nicht gefunden: {entity}",
+    error_entities_list: "'entities' muss eine Liste sein",
+    error_entity_missing: "Jeder Eintrag in 'entities' braucht ein 'entity'",
+    error_editor_strings: "Um den visuellen Editor zu nutzen, schreibe jeden Eintrag als '- entity: sensor.xxx'",
+    error_show_extremes:
+      "'show_extremes' wurde ersetzt: Entferne die Zeile und nutze 'hide_extremes: true', um Minimum und Maximum auszublenden",
+    label_title: "Titel",
+    label_hours: "Anzuzeigende Stunden",
+    label_color: "Diagrammfarbe",
+    label_hide_extremes: "Minimum und Maximum ausblenden",
+    label_entities: "Entitäten",
+    helper_hours: "Leer: 24 Stunden",
+    helper_color: "Leer: Primärfarbe des Designs",
+    field_entity: "Entität",
+    field_name: "Name",
+    field_icon: "Symbol",
+    field_color: "Diagrammfarbe",
+  },
+  es: {
+    card_description: "Lista de entidades con un minigráfico del historial reciente de cada una",
+    stub_title: "Temperatura",
+    empty_state: "Añade al menos una entidad",
+    not_found: "No encontrada: {entity}",
+    error_entities_list: "'entities' debe ser una lista",
+    error_entity_missing: "Cada elemento de 'entities' necesita un 'entity'",
+    error_editor_strings: "Para usar el editor visual, escribe cada elemento como '- entity: sensor.xxx'",
+    error_show_extremes:
+      "'show_extremes' se ha sustituido: elimina la línea y usa 'hide_extremes: true' para ocultar el mínimo y el máximo",
+    label_title: "Título",
+    label_hours: "Horas a mostrar",
+    label_color: "Color del gráfico",
+    label_hide_extremes: "Ocultar mínimo y máximo",
+    label_entities: "Entidades",
+    helper_hours: "Vacío: 24 horas",
+    helper_color: "Vacío: color principal del tema",
+    field_entity: "Entidad",
+    field_name: "Nombre",
+    field_icon: "Icono",
+    field_color: "Color del gráfico",
+  },
+  fr: {
+    card_description: "Liste d'entités avec un mini-graphique de l'historique récent pour chacune",
+    stub_title: "Température",
+    empty_state: "Ajoutez au moins une entité",
+    not_found: "Introuvable : {entity}",
+    error_entities_list: "'entities' doit être une liste",
+    error_entity_missing: "Chaque élément de 'entities' doit avoir un 'entity'",
+    error_editor_strings: "Pour utiliser l'éditeur visuel, écrivez chaque élément sous la forme '- entity: sensor.xxx'",
+    error_show_extremes:
+      "'show_extremes' a été remplacé : supprimez la ligne et utilisez 'hide_extremes: true' pour masquer le minimum et le maximum",
+    label_title: "Titre",
+    label_hours: "Heures à afficher",
+    label_color: "Couleur du graphique",
+    label_hide_extremes: "Masquer le minimum et le maximum",
+    label_entities: "Entités",
+    helper_hours: "Vide : 24 heures",
+    helper_color: "Vide : couleur principale du thème",
+    field_entity: "Entité",
+    field_name: "Nom",
+    field_icon: "Icône",
+    field_color: "Couleur du graphique",
+  },
+  nl: {
+    card_description: "Lijst met entiteiten met een minigrafiek van de recente geschiedenis per entiteit",
+    stub_title: "Temperatuur",
+    empty_state: "Voeg minstens één entiteit toe",
+    not_found: "Niet gevonden: {entity}",
+    error_entities_list: "'entities' moet een lijst zijn",
+    error_entity_missing: "Elk item in 'entities' heeft een 'entity' nodig",
+    error_editor_strings: "Schrijf elk item als '- entity: sensor.xxx' om de visuele editor te gebruiken",
+    error_show_extremes:
+      "'show_extremes' is vervangen: verwijder de regel en gebruik 'hide_extremes: true' om minimum en maximum te verbergen",
+    label_title: "Titel",
+    label_hours: "Te tonen uren",
+    label_color: "Grafiekkleur",
+    label_hide_extremes: "Minimum en maximum verbergen",
+    label_entities: "Entiteiten",
+    helper_hours: "Leeg: 24 uur",
+    helper_color: "Leeg: primaire kleur van het thema",
+    field_entity: "Entiteit",
+    field_name: "Naam",
+    field_icon: "Pictogram",
+    field_color: "Grafiekkleur",
+  },
+};
+
 /**
- * Unisce i messaggi dello stream in uno storico unico per entità.
- * Porting di HistoryStream (frontend/src/data/history.ts).
- * Stati compressi: { s: stato, lu: last_updated (secondi), lc?: last_changed }
+ * The user's language: Home Assistant's user setting when `hass` is known,
+ * otherwise the page language (Home Assistant sets <html lang>), otherwise the browser's.
+ */
+function sparklineLanguage(hass) {
+  return (
+    (hass && ((hass.locale && hass.locale.language) || hass.language)) ||
+    (typeof document !== "undefined" && document.documentElement && document.documentElement.lang) ||
+    (typeof navigator !== "undefined" && navigator.language) ||
+    "en"
+  );
+}
+
+/** Supported translation code for a language ("de-CH" → "de"), or undefined. */
+function sparklineSupportedLanguage(lang) {
+  if (!lang) return undefined;
+  const code = String(lang).toLowerCase().replace("_", "-");
+  if (SPARKLINE_TRANSLATIONS[code]) return code;
+  const base = code.split("-")[0];
+  return SPARKLINE_TRANSLATIONS[base] ? base : undefined;
+}
+
+/** Translated text for `key`, with {placeholders} filled from `vars`. Falls back to English. */
+function sparklineT(key, lang, vars) {
+  const code = sparklineSupportedLanguage(lang);
+  const table = (code && SPARKLINE_TRANSLATIONS[code]) || {};
+  let text = table[key] !== undefined ? table[key] : SPARKLINE_TRANSLATIONS.en[key];
+  if (text === undefined) return key;
+  if (vars) text = text.replace(/\{(\w+)\}/g, (match, name) => (name in vars ? String(vars[name]) : match));
+  return text;
+}
+
+/**
+ * Merges stream messages into one history per entity.
+ * Port of HistoryStream (frontend/src/data/history.ts).
+ * Compressed states: { s: state, lu: last_updated (seconds), lc?: last_changed }
  */
 class SparklineHistoryStream {
   constructor(hoursToShow) {
@@ -44,7 +221,7 @@ class SparklineHistoryStream {
       return this.combinedHistory;
     }
     if (!Object.keys(incoming).length) {
-      // i messaggi vuoti indicano solo che lo storico è finito
+      // empty messages only signal that the historical part is complete
       return this.combinedHistory;
     }
     const purgeBefore = (Date.now() - this.hoursToShow * HOUR_MS) / 1000;
@@ -61,10 +238,10 @@ class SparklineHistoryStream {
       if (add && add.length) {
         list = old.concat(add);
         if (old.length && add[0].lu < old[old.length - 1].lu) {
-          list.sort((a, b) => a.lu - b.lu); // arrivati fuori ordine
+          list.sort((a, b) => a.lu - b.lu); // arrived out of order
         }
       }
-      // elimina i valori vecchi, ma conserva l'ultimo scaduto come valore iniziale
+      // drop old values, but keep the last expired one as the starting value
       const kept = [];
       let lastExpired;
       for (const st of list) {
@@ -82,11 +259,11 @@ class SparklineHistoryStream {
 }
 
 /**
- * Abbonamento allo storico con gestione della riconnessione.
- * Porting di subscribeHistoryStream (frontend/src/data/history.ts): la
- * risottoscrizione automatica della libreria è disattivata e a ogni "ready"
- * si riparte con una finestra temporale ricalcolata su "adesso".
- * Restituisce una funzione per annullare l'abbonamento.
+ * History subscription with reconnection handling.
+ * Port of subscribeHistoryStream (frontend/src/data/history.ts): the library's
+ * automatic resubscribe is disabled, and on every "ready" event we start again
+ * with a time window recomputed from "now".
+ * Returns a function that cancels the subscription.
  */
 async function subscribeSparklineHistory(connection, entityIds, hours, callback) {
   let currentUnsub;
@@ -129,88 +306,97 @@ async function subscribeSparklineHistory(connection, entityIds, hours, callback)
       try {
         await currentUnsub();
       } catch (e) {
-        /* connessione già chiusa */
+        /* connection already closed */
       }
     }
   };
 }
 
 /* ------------------------------------------------------------------ */
-/*  Editor visuale (getConfigForm)                                     */
+/*  Visual editor (getConfigForm)                                      */
 /* ------------------------------------------------------------------ */
 
-const SPARKLINE_LABELS = {
-  title: "Titolo",
-  hours: "Ore di storico",
-  color: "Colore grafico",
-  hide_extremes: "Nascondi minima e massima",
-  entities: "Entità",
+// Home Assistant's own editor labels, used when the user's language is not
+// translated by this card (so common fields still appear in their language).
+const SPARKLINE_HA_LABELS = {
+  title: "ui.panel.lovelace.editor.card.generic.title",
+  hours: "ui.panel.lovelace.editor.card.generic.hours_to_show",
+  color: "ui.panel.lovelace.editor.card.generic.color",
+  entities: "ui.panel.lovelace.editor.card.generic.entities",
 };
 
-const SPARKLINE_HELPERS = {
-  hours: "Se vuoto: 24 ore",
-  color: "Se vuoto: colore principale del tema",
-};
-
-const SPARKLINE_CONFIG_FORM = {
-  schema: [
-    { name: "title", selector: { text: {} } },
-    {
-      type: "grid",
-      name: "",
-      column_min_width: "200px",
-      schema: [
-        { name: "hours", selector: { number: { min: 1, max: 168, step: 1, mode: "box", unit_of_measurement: "h" } } },
-        { name: "color", selector: { ui_color: {} } },
-      ],
-    },
-    { name: "hide_extremes", selector: { boolean: {} } },
-    {
-      name: "entities",
-      selector: {
-        object: {
-          multiple: true, // lista di voci, riordinabili trascinandole
-          label_field: "entity", // titolo di ogni voce: il nome del sensore
-          description_field: "name", // sottotitolo: il nome personalizzato
-          fields: {
-            entity: {
-              label: "Entità",
-              required: true,
-              selector: { entity: { filter: { domain: ["sensor", "input_number", "number"] } } },
+/** Built on every call, so the editor uses the current user language. */
+function sparklineConfigForm(lang = sparklineLanguage()) {
+  const t = (key) => sparklineT(key, lang);
+  const has = (key) => key in SPARKLINE_TRANSLATIONS.en;
+  return {
+    schema: [
+      { name: "title", selector: { text: {} } },
+      {
+        type: "grid",
+        name: "",
+        column_min_width: "200px",
+        schema: [
+          { name: "hours", selector: { number: { min: 1, max: 168, step: 1, mode: "box", unit_of_measurement: "h" } } },
+          { name: "color", selector: { ui_color: {} } },
+        ],
+      },
+      { name: "hide_extremes", selector: { boolean: {} } },
+      {
+        name: "entities",
+        selector: {
+          object: {
+            multiple: true, // list of items, reorderable by dragging
+            label_field: "entity", // item title: the entity name
+            description_field: "name", // item subtitle: the custom name
+            fields: {
+              entity: {
+                label: t("field_entity"),
+                required: true,
+                selector: { entity: { filter: { domain: ["sensor", "input_number", "number"] } } },
+              },
+              name: { label: t("field_name"), selector: { text: {} } },
+              icon: { label: t("field_icon"), selector: { icon: {} } },
+              color: { label: t("field_color"), selector: { ui_color: {} } },
             },
-            name: { label: "Nome", selector: { text: {} } },
-            icon: { label: "Icona", selector: { icon: {} } },
-            color: { label: "Colore grafico", selector: { ui_color: {} } },
           },
         },
       },
+    ],
+    computeLabel: (schema, localize) => {
+      if (!has(`label_${schema.name}`)) return undefined;
+      if (!sparklineSupportedLanguage(lang) && SPARKLINE_HA_LABELS[schema.name] && typeof localize === "function") {
+        const haLabel = localize(SPARKLINE_HA_LABELS[schema.name]);
+        if (haLabel) return haLabel;
+      }
+      return t(`label_${schema.name}`);
     },
-  ],
-  computeLabel: (schema) => SPARKLINE_LABELS[schema.name],
-  computeHelper: (schema) => SPARKLINE_HELPERS[schema.name],
-  // se lanciano un errore, Home Assistant mostra il messaggio e passa all'editor YAML
-  assertConfig: (config) => {
-    if (config.entities !== undefined && !Array.isArray(config.entities)) {
-      throw new Error("'entities' deve essere una lista");
-    }
-    if ((config.entities || []).some((e) => typeof e === "string")) {
-      throw new Error("Per usare l'editor visuale scrivi ogni voce come '- entity: sensor.xxx'");
-    }
-    if ("show_extremes" in config) {
-      throw new Error("'show_extremes' è stato sostituito: togli la riga e usa 'hide_extremes: true' per nascondere minima e massima");
-    }
-  },
-};
+    computeHelper: (schema) => (has(`helper_${schema.name}`) ? t(`helper_${schema.name}`) : undefined),
+    // Throwing here makes Home Assistant show the message and switch to the YAML editor
+    assertConfig: (config) => {
+      if (config.entities !== undefined && !Array.isArray(config.entities)) {
+        throw new Error(t("error_entities_list"));
+      }
+      if ((config.entities || []).some((e) => typeof e === "string")) {
+        throw new Error(t("error_editor_strings"));
+      }
+      if ("show_extremes" in config) {
+        throw new Error(t("error_show_extremes"));
+      }
+    },
+  };
+}
 
 class SparklineEntitiesCard extends HTMLElement {
   setConfig(config) {
+    const lang = sparklineLanguage(this._hass);
     if (!config || (config.entities !== undefined && !Array.isArray(config.entities))) {
-      throw new Error("'entities' deve essere una lista");
+      throw new Error(sparklineT("error_entities_list", lang));
     }
     const entities = (config.entities || []).map((e) => (typeof e === "string" ? { entity: e } : e));
     for (const e of entities) {
       if (!e || typeof e !== "object" || !e.entity) {
-        throw new Error("Ogni voce in 'entities' deve avere 'entity'");
+        throw new Error(sparklineT("error_entity_missing", lang));
       }
     }
     const hours = Number(config.hours);
@@ -218,7 +404,7 @@ class SparklineEntitiesCard extends HTMLElement {
       title: config.title,
       hours: hours > 0 ? hours : 24,
       color: config.color || "primary",
-      // hide_extremes è l'opzione attuale; show_extremes: false resta valido per compatibilità
+      // hide_extremes is the current option; show_extremes: false still works for compatibility
       show_extremes: !(config.hide_extremes === true || config.show_extremes === false),
       entities,
     };
@@ -228,7 +414,7 @@ class SparklineEntitiesCard extends HTMLElement {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this._built = false;
 
-    // nuovo abbonamento solo se cambiano entità o finestra temporale
+    // new subscription only when the entities or the time window change
     if (oldKey !== this._subscriptionKey(newConfig)) {
       this._unsubscribe();
       this._history = undefined;
@@ -250,12 +436,12 @@ class SparklineEntitiesCard extends HTMLElement {
       !old || this._config.entities.some((e) => old.states[e.entity] !== hass.states[e.entity]);
     if (changed) this._update();
 
-    // primo abbonamento, oppure nuovo tentativo se "history" non era ancora caricato
+    // first subscription, or a new attempt if "history" was not loaded yet
     if (!this._subscribed && !this._subscribeError) this._subscribe();
   }
 
   connectedCallback() {
-    // ogni minuto: aggiorna "x minuti fa" e fa scorrere la finestra del grafico
+    // every minute: refresh "x minutes ago" and slide the graph window
     clearInterval(this._timer);
     this._timer = setInterval(() => this._update(), 60 * 1000);
     if (this._config && this._hass) {
@@ -270,7 +456,7 @@ class SparklineEntitiesCard extends HTMLElement {
     this._unsubscribe();
   }
 
-  /* ---------- storico ---------- */
+  /* ---------- history ---------- */
 
   _entityIds(config = this._config) {
     return [...new Set(config.entities.map((e) => e.entity))].filter((id) => VALID_ENTITY_ID.test(id));
@@ -290,7 +476,7 @@ class SparklineEntitiesCard extends HTMLElement {
     const token = {};
     this._subToken = token;
     this._subscribed = subscribeSparklineHistory(hass.connection, ids, this._config.hours, (history) => {
-      if (this._subToken !== token) return; // messaggio arrivato dopo l'annullamento
+      if (this._subToken !== token) return; // message arrived after unsubscribing
       this._history = history;
       this._update();
     }).catch((err) => {
@@ -298,7 +484,7 @@ class SparklineEntitiesCard extends HTMLElement {
         this._subscribed = undefined;
         this._subscribeError = err;
       }
-      console.warn("sparkline-entities-card: abbonamento allo storico non riuscito", err);
+      console.warn("sparkline-entities-card: history subscription failed", err);
       return undefined;
     });
   }
@@ -313,8 +499,8 @@ class SparklineEntitiesCard extends HTMLElement {
   }
 
   /**
-   * Punti del grafico per un'entità, limitati alla finestra [inizio, adesso].
-   * Gli stati non numerici (es. "unavailable") diventano interruzioni (v = NaN).
+   * Graph points for an entity, limited to the window [start, now].
+   * Non-numeric states (e.g. "unavailable") become gaps (v = NaN).
    */
   _points(entityId) {
     const hist = this._history && this._history[entityId];
@@ -325,13 +511,13 @@ class SparklineEntitiesCard extends HTMLElement {
 
     let pts = hist.map((h) => ({ t: h.lu * 1000, v: toNum(h.s) })).filter((p) => Number.isFinite(p.t));
 
-    // valore all'inizio della finestra = ultimo valore precedente
+    // value at the start of the window = last value before it
     let lastBefore = -1;
     for (let i = 0; i < pts.length; i++) if (pts[i].t <= start) lastBefore = i;
     if (lastBefore >= 0) pts = [{ t: start, v: pts[lastBefore].v }, ...pts.slice(lastBefore + 1)];
 
-    // un valore resta valido finché il sensore non diventa non disponibile:
-    // prolunga la linea fino al momento dell'interruzione
+    // a value stays valid until the sensor becomes unavailable:
+    // extend the line up to the moment of the gap
     const withHolds = [];
     for (let i = 0; i < pts.length; i++) {
       const prev = withHolds[withHolds.length - 1];
@@ -342,13 +528,13 @@ class SparklineEntitiesCard extends HTMLElement {
     }
     pts = withHolds;
 
-    // il valore resta valido fino ad adesso
+    // the last value stays valid until now
     const last = pts[pts.length - 1];
     if (last && Number.isFinite(last.v) && last.t < end) pts.push({ t: end, v: last.v });
     return pts;
   }
 
-  // media per intervalli di tempo, per non disegnare migliaia di punti
+  // average per time bucket, to avoid drawing thousands of points
   _downsample(pts) {
     if (pts.length <= MAX_POINTS) return pts;
     const first = pts[0];
@@ -366,7 +552,7 @@ class SparklineEntitiesCard extends HTMLElement {
     for (const p of pts.slice(1, -1)) {
       if (!Number.isFinite(p.v)) {
         flush();
-        out.push(p); // mantiene l'interruzione
+        out.push(p); // keep the gap
         bucket = -1;
         continue;
       }
@@ -384,18 +570,18 @@ class SparklineEntitiesCard extends HTMLElement {
     return out;
   }
 
-  /* ---------- disegno ---------- */
+  /* ---------- rendering ---------- */
 
   _build() {
     const root = this.shadowRoot;
     root.innerHTML = `
       <style>
         ha-card { padding-bottom: var(--ha-space-2, 8px); container-type: inline-size; }
-        /* Le colonne sono definite una sola volta qui. Ogni riga è un elemento
-           vero che usa "subgrid": eredita le colonne, quindi i grafici restano
-           allineati, ma una riga non può mai invadere quella successiva. */
+        /* Columns are defined once, here. Every row is a real element using
+           "subgrid": it inherits the columns, so graphs stay aligned, but a row
+           can never spill into the next one. */
         .rows {
-          /* il nome non scende sotto il 30% (max 96px): nelle schede strette non viene schiacciato */
+          /* the name never gets less than 30% (max 96px), so it isn't crushed on narrow cards */
           --sparkline-columns: 40px minmax(min(30%, 96px), max-content) minmax(48px, 1fr) max-content max-content;
           padding-inline: var(--ha-space-4, 16px);
           display: grid;
@@ -405,7 +591,7 @@ class SparklineEntitiesCard extends HTMLElement {
         :host([no-extremes]) .rows {
           --sparkline-columns: 40px minmax(min(30%, 96px), max-content) minmax(48px, 1fr) max-content;
         }
-        /* scheda molto stretta: minima e massima nascoste automaticamente */
+        /* very narrow card: minimum and maximum are hidden automatically */
         @container (max-width: 380px) {
           .rows { --sparkline-columns: 40px minmax(min(30%, 96px), max-content) minmax(48px, 1fr) max-content; }
           .extremes { display: none !important; }
@@ -421,7 +607,7 @@ class SparklineEntitiesCard extends HTMLElement {
           border-radius: var(--ha-border-radius-md, 8px);
           transition: background-color 180ms ease-in-out;
         }
-        /* browser senza subgrid: ogni riga ha le sue colonne (grafici forse non allineati, ma niente righe rotte) */
+        /* browsers without subgrid: each row has its own columns (graphs may not align, but rows never break) */
         @supports not (grid-template-columns: subgrid) {
           .row { grid-template-columns: 40px minmax(0, 30%) minmax(60px, 1fr) max-content max-content; column-gap: var(--ha-space-3, 12px); }
           :host([no-extremes]) .row { grid-template-columns: 40px minmax(0, 30%) minmax(60px, 1fr) max-content; }
@@ -447,14 +633,14 @@ class SparklineEntitiesCard extends HTMLElement {
       <ha-card>
         <h1 class="card-header" style="display:${this._config.title ? "block" : "none"}">${this._esc(this._config.title || "")}</h1>
         <div class="rows"></div>
-        ${this._config.entities.length ? "" : `<div class="card-content empty">Aggiungi almeno un'entità</div>`}
+        ${this._config.entities.length ? "" : `<div class="card-content empty">${this._esc(sparklineT("empty_state", sparklineLanguage(this._hass)))}</div>`}
       </ha-card>
     `;
     const rows = root.querySelector(".rows");
     this._rows = this._config.entities.map((cfg, i) => {
       const row = document.createElement("div");
       row.className = "row";
-      row.tabIndex = 0; // raggiungibile da tastiera, come le righe native
+      row.tabIndex = 0; // keyboard reachable, like the built-in rows
       row.innerHTML = `
         <div class="icon"><ha-state-icon></ha-state-icon></div>
         <div class="info"><div class="name"></div><div class="secondary"></div></div>
@@ -506,7 +692,7 @@ class SparklineEntitiesCard extends HTMLElement {
         r.icon.stateObj = undefined;
         r.icon.icon = r.cfg.icon || "mdi:alert-circle-outline";
         r.name.textContent = r.cfg.name || r.cfg.entity;
-        r.secondary.textContent = `Non trovata: ${r.cfg.entity}`;
+        r.secondary.textContent = sparklineT("not_found", this._lang(), { entity: r.cfg.entity });
         r.value.textContent = "";
         r.graph.innerHTML = "";
         if (r.extremes) r.extremes.innerHTML = "";
@@ -528,9 +714,9 @@ class SparklineEntitiesCard extends HTMLElement {
       const pts = this._points(r.cfg.entity);
       r.graph.innerHTML = this._sparkline(this._downsample(pts), r.idx, r.cfg.color || this._config.color);
 
-      // minima e massima calcolate sui dati originali, non su quelli campionati
+      // minimum and maximum come from the full data, not the averaged points
       const vals = pts.map((p) => p.v).filter(Number.isFinite);
-      if (!r.extremes) continue; // minima e massima nascoste
+      if (!r.extremes) continue; // minimum and maximum hidden
       if (vals.length) {
         const unit = st.attributes.unit_of_measurement || "";
         const fmt = (v) => this._esc(this._num(v) + (unit ? ` ${unit}` : ""));
@@ -548,10 +734,10 @@ class SparklineEntitiesCard extends HTMLElement {
   }
 
   _lang() {
-    return (this._hass.locale && this._hass.locale.language) || this._hass.language || "it";
+    return sparklineLanguage(this._hass);
   }
 
-  // accetta nomi del selettore colori di HA ("red", "primary"...) oppure colori CSS
+  // accepts Home Assistant color names ("red", "primary"...) or CSS colors
   _resolveColor(c) {
     if (!c || !/^[\w#(),.%\s-]+$/.test(c)) return "var(--primary-color)";
     if (/^(#|rgb|hsl|var\()/i.test(c)) return c;
@@ -577,7 +763,7 @@ class SparklineEntitiesCard extends HTMLElement {
     const x = (t) => (((Math.min(Math.max(t, start), end) - start) / (end - start)) * W).toFixed(2);
     const y = (v) => (pad + (1 - (v - min) / (max - min)) * (H - pad * 2)).toFixed(2);
 
-    // spezza la linea dove il sensore era non disponibile
+    // break the line where the sensor was unavailable
     const segments = [];
     let cur = [];
     for (const p of points) {
@@ -635,37 +821,40 @@ class SparklineEntitiesCard extends HTMLElement {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
-  // come la scheda Entities nativa: 2 per il titolo + 1 per entità
+  // like the built-in Entities card: 2 for the title + 1 per entity
   getCardSize() {
     if (!this._config) return 1;
     return (this._config.title ? 2 : 0) + (this._config.entities.length || 1);
   }
 
-  // altezza automatica in base al contenuto, come la scheda Entities nativa
+  // height follows the content, like the built-in Entities card
   getGridOptions() {
     return { columns: 12, rows: "auto", min_columns: 6 };
   }
 
-  // Editor visuale dichiarativo: il form lo disegna Home Assistant (API ufficiale)
+  // Declarative visual editor: Home Assistant draws the form (official API)
   static getConfigForm() {
-    return SPARKLINE_CONFIG_FORM;
+    return sparklineConfigForm();
   }
 
   static getStubConfig(hass) {
     const temps = Object.keys(hass.states)
       .filter((id) => id.startsWith("sensor.") && hass.states[id].attributes.device_class === "temperature")
       .slice(0, 4);
-    return { title: "Temperatura", hours: 24, entities: temps.map((entity) => ({ entity })) };
+    return {
+      title: sparklineT("stub_title", sparklineLanguage(hass)),
+      hours: 24,
+      entities: temps.map((entity) => ({ entity })),
+    };
   }
 }
 
 customElements.define("sparkline-entities-card", SparklineEntitiesCard);
 
-
 window.customCards = window.customCards || [];
 window.customCards.push({
   type: "sparkline-entities-card",
   name: "Sparkline Entities Card",
-  description: "Lista di entità con un mini grafico dello storico per ogni voce",
+  description: sparklineT("card_description", sparklineLanguage()),
   preview: true,
 });
