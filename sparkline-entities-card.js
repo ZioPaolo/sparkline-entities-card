@@ -1119,6 +1119,27 @@ class SparklineEntitiesCard extends HTMLElement {
     return found;
   }
 
+  /**
+   * Point to show under the pointer. A gap shorter than one pixel (a sensor unavailable for a
+   * few seconds) cannot be seen on the graph, so it shows the last valid value instead of
+   * flashing "unavailable"; gaps wide enough to see keep showing "unavailable".
+   */
+  _shownPointAt(pts, t, msPerPixel) {
+    const i = pts.findIndex((p) => p.t > t);
+    const idx = (i === -1 ? pts.length : i) - 1;
+    if (idx < 0) return undefined;
+    const point = pts[idx];
+    if (Number.isFinite(point.v)) return point;
+    // inside a gap: where does it start and end?
+    let gapStart = point.t;
+    for (let k = idx; k >= 0 && !Number.isFinite(pts[k].v); k--) gapStart = pts[k].t;
+    const next = pts.slice(idx + 1).find((p) => Number.isFinite(p.v));
+    const gapEnd = next ? next.t : Infinity;
+    if (gapEnd - gapStart >= msPerPixel) return point; // visible gap
+    for (let k = idx; k >= 0; k--) if (Number.isFinite(pts[k].v)) return pts[k];
+    return next || point;
+  }
+
   /** Recorded value at time t (NaN in a gap or before the data). */
   _valueAt(pts, t) {
     const p = this._pointAt(pts, t);
@@ -1250,9 +1271,11 @@ class SparklineEntitiesCard extends HTMLElement {
       r.dot.style.background = this._resolveColor(sparklineThresholdColor(r.cfg.thresholds, lineValue) || base);
     }
 
-    const point = this._pointAt(r.raw, t);
+    const point = this._shownPointAt(r.raw, t, (end - start) / rect.width);
     const value = point ? point.v : NaN;
-    r.state.textContent = this._formatState(st, Number.isFinite(value) ? point.s : "unavailable");
+    r.state.textContent = !point
+      ? "—" // before the first recorded value: no data, not an unavailable sensor
+      : this._formatState(st, Number.isFinite(value) ? point.s : "unavailable");
     const color = Number.isFinite(value) ? sparklineThresholdColor(r.cfg.thresholds, value) : undefined;
     r.value.style.color = color ? this._resolveColor(color) : "";
     r.secondary.textContent = this._formatTime(t);

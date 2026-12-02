@@ -484,6 +484,44 @@ const stateObj = (id, state, name) => ({
   ok(opened === 3, "mouse: hovering never blocks the click");
   scCard.remove();
 
+  console.log("\nGaps under the pointer");
+  const G = w.document.createElement("sparkline-entities-card");
+  const M = 60 * 1000;
+  // 20.5 → unavailable for 20 s at minute 100 → 20.9; unavailable for 60 min from minute 200 → 21.0; unavailable now
+  const gp = [
+    { t: 0, v: 20.5, s: "20.5" },
+    { t: 100 * M, v: 20.5, s: "20.5" }, { t: 100 * M, v: NaN, s: "unavailable" }, { t: 100 * M + 20000, v: 20.9, s: "20.9" },
+    { t: 200 * M, v: 20.9, s: "20.9" }, { t: 200 * M, v: NaN, s: "unavailable" }, { t: 260 * M, v: 21.0, s: "21.0" },
+    { t: 300 * M, v: 21.0, s: "21.0" }, { t: 300 * M, v: NaN, s: "unavailable" },
+  ];
+  const px = 5 * M; // one pixel = 5 minutes
+  ok(G._shownPointAt(gp, 100 * M + 10000, px).s === "20.5", "20-second gap (invisible on the graph) → last valid value, no flash");
+  ok(Number.isNaN(G._shownPointAt(gp, 230 * M, px).v), "60-minute gap (visible) → still 'unavailable'");
+  ok(Number.isNaN(G._shownPointAt(gp, 310 * M, px).v), "sensor unavailable now → 'unavailable'");
+  ok(G._shownPointAt(gp, -M, px) === undefined, "before the first value → no point (shown as '—')");
+  ok(G._shownPointAt(gp, 150 * M, px).s === "20.9", "normal value unchanged");
+
+  // in the card
+  const gConn = makeConnection();
+  const gNow = now();
+  gConn.history["sensor.sala"] = [
+    { s: "20.5", lu: gNow - 10 * 3600 },
+    { s: "unavailable", lu: gNow - 5 * 3600 }, { s: "20.9", lu: gNow - 5 * 3600 + 20 },
+  ];
+  const gCard = w.document.createElement("sparkline-entities-card");
+  gCard.setConfig({ hours: 20, entities: [{ entity: "sensor.sala" }] });
+  gCard.hass = makeHass(gConn, { "sensor.sala": stateObj("sensor.sala", "20.9", "Sala") });
+  w.document.body.appendChild(gCard);
+  await sleep(40);
+  const gR = gCard._rows[0];
+  gR.plot.querySelector("svg").getBoundingClientRect = () => ({ left: 0, top: 0, width: 240, height: 50 });
+  gCard._scrubAll((15 * 3600 + 10) / (20 * 3600)); // 10 s into the 20 s gap
+  ok(gCard.shadowRoot.querySelector(".state").textContent === "20,5 °C", "card: pointer on a 20-second gap shows the value, not 'Non disponibile'");
+  gCard._scrubAll(0.2); // 16 h ago: before the first value (10 h ago)
+  ok(gCard.shadowRoot.querySelector(".state").textContent === "—", "card: before the first value shows '—'");
+  gCard._endScrub();
+  gCard.remove();
+
   console.log("\nEditor: average and trend");
   const avForm = w2.__t.sparklineConfigForm("it");
   const names2 = JSON.stringify(avForm.schema);
