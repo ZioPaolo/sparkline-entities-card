@@ -25,7 +25,7 @@
  * Home Assistant first sends the history, then pushes every new value live.
  */
 
-const SPARKLINE_VERSION = "0.4.0-alpha"; // bumped before every release
+const SPARKLINE_VERSION = "0.4.0-beta"; // bumped before every release
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_POINTS = 120; // maximum points drawn per graph (after downsampling)
 const SUBSCRIBE_RETRY_MS = 30 * 1000; // new attempt after a failed history subscription
