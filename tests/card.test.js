@@ -369,6 +369,54 @@ const stateObj = (id, state, name) => ({
   ok(!noAv.shadowRoot.querySelector("line.average"), "off by default");
   noAv.remove();
 
+  console.log("\nAverage value between max and min");
+  const avNumConn = makeConnection();
+  const tNow2 = now();
+  avNumConn.history["sensor.sala"] = [{ s: "18.0", lu: tNow2 - 24 * 3600 }, { s: "20.0", lu: tNow2 - 6 * 3600 }];
+  const avNum = async (cfg) => {
+    const c = w.document.createElement("sparkline-entities-card");
+    c.setConfig({ ...cfg, entities: [{ entity: "sensor.sala" }] });
+    c.hass = makeHass(avNumConn, { "sensor.sala": stateObj("sensor.sala", "20.0", "Sala") });
+    w.document.body.appendChild(c);
+    await sleep(40);
+    const ex = c.shadowRoot.querySelector(".extremes");
+    const res = { classes: ex ? [...ex.children].map((e) => e.className) : null, avg: c.shadowRoot.querySelector(".extremes .avg") };
+    c.remove();
+    return res;
+  };
+  let an = await avNum({ show_average: true, show_extremes: true });
+  ok(an.classes.join() === "max,avg,min", "order: maximum, average, minimum (as in the graph)");
+  // 18 for 18 h, 20 for 6 h → 18.5
+  ok(an.avg.textContent === "Ø 18,5 °C", `value of the time-weighted average, formatted like the state ("${an.avg.textContent}")`);
+  ok(an.avg.title === "Media del periodo, pesata sul tempo", "tooltip explains it (it)");
+  an = await avNum({ show_average: false, show_extremes: true });
+  ok(an.classes.join() === "max,min" && !an.avg, "average off: only maximum and minimum");
+  an = await avNum({ show_average: true, show_extremes: false });
+  ok(an.classes === null, "min/max off: no column (the dashed line stays)");
+  // rounding to the sensor's precision: 1 decimal → 18.47 shown as 18,5
+  const rConn2 = makeConnection();
+  rConn2.history["sensor.sala"] = [{ s: "18.0", lu: tNow2 - 24 * 3600 }, { s: "19.9", lu: tNow2 - 6 * 3600 }];
+  const rc = w.document.createElement("sparkline-entities-card");
+  rc.setConfig({ show_average: true, show_extremes: true, entities: [{ entity: "sensor.sala" }] });
+  rc.hass = makeHass(rConn2, { "sensor.sala": stateObj("sensor.sala", "19.9", "Sala") });
+  w.document.body.appendChild(rc);
+  await sleep(40);
+  ok(rc.shadowRoot.querySelector(".extremes .avg").textContent === "Ø 18,5 °C", "rounded to the sensor's precision (18.475 → 18,5)");
+  const avgLineY = parseFloat(rc.shadowRoot.querySelector("line.average").getAttribute("y1"));
+  ok(Number.isFinite(avgLineY), "number and dashed line both shown");
+  rc.remove();
+
+  console.log("\nSeparators");
+  const sepCard = w.document.createElement("sparkline-entities-card");
+  sepCard.setConfig({ entities: [{ entity: "sensor.sala" }, { entity: "sensor.cucina" }, { entity: "sensor.garage" }] });
+  sepCard.hass = makeHass(makeConnection(), states);
+  w.document.body.appendChild(sepCard);
+  const css = sepCard.shadowRoot.querySelector("style").textContent;
+  ok(/\.row:not\(:last-child\)::after\s*\{[^}]*var\(--divider-color/.test(css), "separator between rows, in the theme's divider color");
+  ok(/inset-inline-start:\s*calc\(40px \+ var\(--ha-space-3, 12px\)\)/.test(css), "starts at the text column (icons left free), right-to-left aware");
+  ok(/::after\s*\{[^}]*pointer-events:\s*none/.test(css), "separator never blocks the pointer");
+  sepCard.remove();
+
   console.log("\nTrend arrow");
   const trendCard = async (hist, state, extraHass = {}) => {
     const c = makeConnection();
@@ -688,6 +736,75 @@ const stateObj = (id, state, name) => ({
   cCard.setConfig({ title: "New", entities: [{ entity: "sensor.sala" }] });
   ok(cCard._scrubPos === undefined && !cCard.shadowRoot.querySelector(".row.scrubbing"), "configuration changed during the pointer view: clean state");
   cCard.remove();
+
+  console.log("\nCode review 2");
+  const CardClass = w.customElements.get("sparkline-entities-card");
+  ok(/^\d+\.\d+\.\d+/.test(CardClass.version), "version available (" + CardClass.version + ")");
+  // the file loaded twice: no exception, a clear warning, the first version stays
+  const origWarn2 = console.warn; let dupWarn = "";
+  w.console.warn = (m) => { dupWarn = String(m); };
+  let dupThrew = false; try { w.eval(code); } catch (e) { dupThrew = true; }
+  w.console.warn = origWarn2;
+  ok(!dupThrew && dupWarn.includes("already active") && w.customElements.get("sparkline-entities-card") === CardClass, "loaded twice: warning instead of an error");
+  ok(w.customCards.filter((c) => c.type === "sparkline-entities-card").length === 1, "loaded twice: listed once in the card picker");
+
+  const rv2Conn = makeConnection();
+  rv2Conn.history["sensor.sala"] = [{ s: "18.0", lu: now() - 20 * 3600 }, { s: "21.0", lu: now() - 2 * 3600 }];
+  rv2Conn.history["sensor.cucina"] = [{ s: "30.0", lu: now() - 20 * 3600 }];
+  const rv2 = w.document.createElement("sparkline-entities-card");
+  rv2.setConfig({ entities: [{ entity: "sensor.sala" }, { entity: "sensor.cucina" }] });
+  rv2.hass = makeHass(rv2Conn, { "sensor.sala": stateObj("sensor.sala", "21.0", "Sala"), "sensor.cucina": stateObj("sensor.cucina", "30.0", "Cucina") });
+  w.document.body.appendChild(rv2);
+  await sleep(40);
+  ok(rv2._relTime(new Date(Date.now() + 8000).toISOString()) === rv2._relTime(new Date().toISOString()), "browser clock behind: no time in the future");
+  const rv2Rows = [...rv2.shadowRoot.querySelectorAll(".row")];
+  ok(rv2Rows[0].getAttribute("role") === "button" && rv2Rows[0].getAttribute("aria-label") === "Sala: 21,0 °C", "screen readers: row read as name and value");
+
+  // a new value of one sensor does not reprocess the others
+  const calls = [];
+  const origPoints = rv2._points;
+  rv2._points = function (id) { calls.push(id); return origPoints.call(this, id); };
+  rv2Conn.push("sensor.sala", "21.5", now());
+  await sleep(40);
+  ok(calls.length === 1 && calls[0] === "sensor.sala", "new value: only that sensor's graph is recomputed");
+  calls.length = 0;
+  rv2._update();
+  ok(calls.length === 0, "redraw without news: prepared data reused");
+  rv2._points = origPoints;
+
+  // touch: a tap does not flash a past value; a sideways drag does
+  const rg0 = rv2Rows[0].querySelector(".graph");
+  for (const row of rv2Rows) row.querySelector(".plot svg").getBoundingClientRect = () => ({ left: 0, top: 0, width: 240, height: 50 });
+  rg0.dispatchEvent(pev("pointerdown", 40));
+  ok(!rv2Rows[0].classList.contains("scrubbing"), "touch: finger down alone shows no past value");
+  rg0.dispatchEvent(pev("pointermove", 43));
+  ok(!rv2Rows[0].classList.contains("scrubbing"), "touch: small jitter shows no past value");
+  rg0.dispatchEvent(pev("pointermove", 60));
+  ok(rv2Rows[0].classList.contains("scrubbing") && rv2Rows[1].classList.contains("scrubbing"), "touch: sideways drag shows the values");
+  rg0.dispatchEvent(pev("pointermove", 58));
+  ok(rv2Rows[0].classList.contains("scrubbing"), "touch: drag continues smoothly");
+  rg0.dispatchEvent(pev("pointerup", 58));
+  rv2._endScrub(); // redraws the graphs
+  for (const row of rv2Rows) row.querySelector(".plot svg").getBoundingClientRect = () => ({ left: 0, top: 0, width: 240, height: 50 });
+  rg0.dispatchEvent(pev("pointermove", 50, "mouse"));
+  ok(rv2Rows[0].classList.contains("scrubbing"), "mouse: hover shows the values right away");
+
+  // leaving the page during the pointer view does not leave it frozen
+  rv2.remove();
+  ok(rv2._scrubPos === undefined && !rv2Rows.some((row) => row.classList.contains("scrubbing")), "removed during the pointer view: view closed");
+
+  // stream: a sensor without news keeps the same history list (so its graph is reused),
+  // and expired data is dropped once more than a minute of it has piled up
+  const RS2 = new w2.__t.SparklineHistoryStream(1);
+  const rn2 = now();
+  RS2.processMessage({ states: { a: [{ s: "1", lu: rn2 - 3000 }], b: [{ s: "5", lu: rn2 - 3000 }] } });
+  const listA = RS2.combinedHistory.a;
+  RS2.processMessage({ states: { b: [{ s: "6", lu: rn2 }] } });
+  ok(RS2.combinedHistory.a === listA, "stream: sensor without news keeps the same list");
+  const RS3 = new w2.__t.SparklineHistoryStream(1);
+  RS3.processMessage({ states: { a: [{ s: "1", lu: rn2 - 9000 }, { s: "2", lu: rn2 - 8000 }, { s: "3", lu: rn2 - 100 }] } });
+  const rv3 = RS3.processMessage({ states: { a: [{ s: "4", lu: rn2 }] } });
+  ok(rv3.a.length === 3 && rv3.a[0].s === "2" && Math.abs(rv3.a[0].lu - (rn2 - 3600)) < 2, "stream: expired values dropped, last one kept as window start");
 
   console.log("\nTranslations");
   const T = w2.__t.SPARKLINE_TRANSLATIONS;
