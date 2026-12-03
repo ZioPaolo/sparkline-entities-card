@@ -7,7 +7,7 @@
 A Home Assistant dashboard card that works like the built-in **Entities** card, but adds a **mini graph (sparkline)** of the recent history next to every entity.
 
 > [!WARNING]
-> **Alpha version.** The card works and is tested, but it is still young: options and behavior may change between releases, and there may be bugs. Feedback and [issue reports](https://github.com/ZioPaolo/sparkline-entities-card/issues) are very welcome.
+> **Beta version.** The card is feature-complete for its first stable release and is in daily use, but it may still have bugs, and options could change before 1.0. Feedback and [issue reports](https://github.com/ZioPaolo/sparkline-entities-card/issues) are very welcome.
 
 | Light theme | Dark theme |
 | --- | --- |
