@@ -25,9 +25,11 @@
  * Home Assistant first sends the history, then pushes every new value live.
  */
 
+const SPARKLINE_VERSION = "0.4.0-alpha"; // bumped before every release
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_POINTS = 120; // maximum points drawn per graph (after downsampling)
 const SUBSCRIBE_RETRY_MS = 30 * 1000; // new attempt after a failed history subscription
+const PURGE_SLACK_S = 60; // expired history is dropped in batches of at least a minute
 
 // Same rule as homeassistant.core.valid_entity_id: a single invalid ID
 // would make the server reject the whole subscription. Written without lookbehind,
@@ -70,12 +72,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_threshold_color: "Color",
     error_thresholds_list: "'thresholds' must be a list",
     label_show_average: "Show average line",
-    helper_show_average: "Dashed line at the average of the period, weighted by time",
+    helper_show_average: "Dashed line at the average of the period, weighted by time; with minimum and maximum on, its value appears between them",
     label_show_trend: "Show trend arrow",
     helper_show_trend: "Arrow next to the value: rising, falling or stable compared with one hour ago",
     trend_title: "{delta} in the last hour",
     error_hide_extremes:
       "'hide_extremes' has been replaced: remove the line and use 'show_extremes: true' to show minimum and maximum",
+    average_title: "Average of the period, weighted by time",
   },
   it: {
     card_description: "Lista di entità con un mini grafico dello storico recente per ogni voce",
@@ -103,12 +106,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_threshold_color: "Colore",
     error_thresholds_list: "'thresholds' deve essere una lista",
     label_show_average: "Mostra linea della media",
-    helper_show_average: "Linea tratteggiata alla media del periodo, pesata sul tempo",
+    helper_show_average: "Linea tratteggiata alla media del periodo, pesata sul tempo; con minima e massima attive, il suo valore compare tra le due",
     label_show_trend: "Mostra freccia di tendenza",
     helper_show_trend: "Freccia accanto al valore: in salita, in discesa o stabile rispetto a un'ora fa",
     trend_title: "{delta} nell'ultima ora",
     error_hide_extremes:
       "'hide_extremes' è stato sostituito: togli la riga e usa 'show_extremes: true' per mostrare minima e massima",
+    average_title: "Media del periodo, pesata sul tempo",
   },
   de: {
     card_description: "Liste von Entitäten mit einem Mini-Diagramm des Verlaufs für jede Entität",
@@ -136,12 +140,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_threshold_color: "Farbe",
     error_thresholds_list: "'thresholds' muss eine Liste sein",
     label_show_average: "Durchschnittslinie anzeigen",
-    helper_show_average: "Gestrichelte Linie beim zeitgewichteten Durchschnitt des Zeitraums",
+    helper_show_average: "Gestrichelte Linie beim zeitgewichteten Durchschnitt des Zeitraums; mit Minimum und Maximum erscheint sein Wert zwischen beiden",
     label_show_trend: "Trendpfeil anzeigen",
     helper_show_trend: "Pfeil neben dem Wert: steigend, fallend oder stabil im Vergleich zu vor einer Stunde",
     trend_title: "{delta} in der letzten Stunde",
     error_hide_extremes:
       "'hide_extremes' wurde ersetzt: Entferne die Zeile und nutze 'show_extremes: true', um Minimum und Maximum anzuzeigen",
+    average_title: "Zeitgewichteter Durchschnitt des Zeitraums",
   },
   es: {
     card_description: "Lista de entidades con un minigráfico del historial reciente de cada una",
@@ -169,12 +174,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_threshold_color: "Color",
     error_thresholds_list: "'thresholds' debe ser una lista",
     label_show_average: "Mostrar línea de la media",
-    helper_show_average: "Línea discontinua en la media del periodo, ponderada por el tiempo",
+    helper_show_average: "Línea discontinua en la media del periodo, ponderada por el tiempo; con mínimo y máximo activos, su valor aparece entre ambos",
     label_show_trend: "Mostrar flecha de tendencia",
     helper_show_trend: "Flecha junto al valor: subiendo, bajando o estable respecto a hace una hora",
     trend_title: "{delta} en la última hora",
     error_hide_extremes:
       "'hide_extremes' se ha sustituido: elimina la línea y usa 'show_extremes: true' para mostrar el mínimo y el máximo",
+    average_title: "Media del periodo, ponderada por el tiempo",
   },
   fr: {
     card_description: "Liste d'entités avec un mini-graphique de l'historique récent pour chacune",
@@ -202,12 +208,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_threshold_color: "Couleur",
     error_thresholds_list: "'thresholds' doit être une liste",
     label_show_average: "Afficher la ligne de moyenne",
-    helper_show_average: "Ligne pointillée à la moyenne de la période, pondérée par le temps",
+    helper_show_average: "Ligne pointillée à la moyenne de la période, pondérée par le temps ; avec le minimum et le maximum, sa valeur apparaît entre les deux",
     label_show_trend: "Afficher la flèche de tendance",
     helper_show_trend: "Flèche à côté de la valeur : en hausse, en baisse ou stable par rapport à il y a une heure",
     trend_title: "{delta} au cours de la dernière heure",
     error_hide_extremes:
       "'hide_extremes' a été remplacé : supprimez la ligne et utilisez 'show_extremes: true' pour afficher le minimum et le maximum",
+    average_title: "Moyenne de la période, pondérée par le temps",
   },
   nl: {
     card_description: "Lijst met entiteiten met een minigrafiek van de recente geschiedenis per entiteit",
@@ -235,12 +242,13 @@ const SPARKLINE_TRANSLATIONS = {
     field_threshold_color: "Kleur",
     error_thresholds_list: "'thresholds' moet een lijst zijn",
     label_show_average: "Gemiddeldelijn tonen",
-    helper_show_average: "Stippellijn op het tijdgewogen gemiddelde van de periode",
+    helper_show_average: "Stippellijn op het tijdgewogen gemiddelde van de periode; met minimum en maximum aan verschijnt de waarde ertussen",
     label_show_trend: "Trendpijl tonen",
     helper_show_trend: "Pijl naast de waarde: stijgend, dalend of stabiel ten opzichte van een uur geleden",
     trend_title: "{delta} in het afgelopen uur",
     error_hide_extremes:
       "'hide_extremes' is vervangen: verwijder de regel en gebruik 'show_extremes: true' om minimum en maximum te tonen",
+    average_title: "Tijdgewogen gemiddelde van de periode",
   },
 };
 
@@ -274,6 +282,27 @@ function sparklineT(key, lang, vars) {
   if (text === undefined) return key;
   if (vars) text = text.replace(/\{(\w+)\}/g, (match, name) => (name in vars ? String(vars[name]) : match));
   return text;
+}
+
+/**
+ * Index of the last item whose time is at or before t (strict: before t), or -1.
+ * Items must be sorted by time. Binary search: a few steps even on 200,000 values.
+ */
+function sparklineLastIndex(items, t, timeOf, strict = false) {
+  let lo = 0;
+  let hi = items.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const tm = timeOf(items[mid]);
+    if (strict ? tm < t : tm <= t) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
 }
 
 /**
@@ -314,17 +343,18 @@ class SparklineHistoryStream {
           list.sort((a, b) => a.lu - b.lu); // arrived out of order
         }
       }
-      // drop old values, but keep the last expired one as the starting value
-      const kept = [];
-      let lastExpired;
-      for (const st of list) {
-        if (st.lu < purgeBefore) lastExpired = st;
-        else kept.push(st);
+      // Drop values that left the window, keeping the last one as the starting value. Done only
+      // when more than a minute of data has expired: in between, a sensor without new values
+      // keeps the very same list, so the card can reuse its already prepared graph.
+      if (list.length && list[0].lu < purgeBefore - PURGE_SLACK_S) {
+        const firstKept = sparklineLastIndex(list, purgeBefore, (st) => st.lu, true) + 1;
+        const rest = list.slice(firstKept);
+        list =
+          rest.length && rest[0].lu === purgeBefore
+            ? rest
+            : [{ ...list[firstKept - 1], lu: purgeBefore, lc: undefined }, ...rest];
       }
-      if (lastExpired && !(kept.length && kept[0].lu === purgeBefore)) {
-        kept.unshift({ ...lastExpired, lu: purgeBefore, lc: undefined });
-      }
-      result[id] = lastExpired ? kept : list;
+      result[id] = list;
     }
     this.combinedHistory = result;
     return this.combinedHistory;
@@ -615,6 +645,8 @@ class SparklineEntitiesCard extends HTMLElement {
     clearInterval(this._timer);
     clearTimeout(this._endTimer);
     this._timer = undefined;
+    // leaving the view (another dashboard, a closed dialog) must not leave a frozen pointer view
+    if (this._rows) this._endScrub();
     this._unsubscribe();
   }
 
@@ -694,8 +726,7 @@ class SparklineEntitiesCard extends HTMLElement {
     let pts = hist.map((h) => ({ t: h.lu * 1000, v: toNum(h.s), s: h.s })).filter((p) => Number.isFinite(p.t));
 
     // value at the start of the window = last value before it
-    let lastBefore = -1;
-    for (let i = 0; i < pts.length; i++) if (pts[i].t <= start) lastBefore = i;
+    const lastBefore = sparklineLastIndex(pts, start, (p) => p.t);
     if (lastBefore >= 0) pts = [{ ...pts[lastBefore], t: start }, ...pts.slice(lastBefore + 1)];
 
     // a value stays valid until the sensor becomes unavailable:
@@ -731,7 +762,8 @@ class SparklineEntitiesCard extends HTMLElement {
       if (n) out.push({ t: sumT / n, v: sumV / n });
       n = sumV = sumT = 0;
     };
-    for (const p of pts.slice(1, -1)) {
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i];
       if (!Number.isFinite(p.v)) {
         flush();
         out.push(p); // keep the gap
@@ -792,6 +824,19 @@ class SparklineEntitiesCard extends HTMLElement {
           outline: none;
           border-radius: var(--ha-border-radius-md, 8px);
           transition: background-color 180ms ease-in-out;
+          position: relative;
+        }
+        /* thin separator between rows, starting at the text column (like Home Assistant's lists),
+           in the theme's divider color; none after the last row */
+        .row:not(:last-child)::after {
+          content: "";
+          position: absolute;
+          inset-inline-start: calc(40px + var(--ha-space-3, 12px));
+          inset-inline-end: 0;
+          bottom: 0;
+          height: 1px;
+          background: var(--divider-color, rgba(0, 0, 0, 0.12));
+          pointer-events: none;
         }
         /* browsers without subgrid: each row has its own columns (graphs may not align, but rows never break) */
         @supports not (grid-template-columns: subgrid) {
@@ -829,6 +874,7 @@ class SparklineEntitiesCard extends HTMLElement {
         }
         .extremes .max { color: var(--error-color, #db4437); }
         .extremes .min { color: var(--info-color, #039be5); }
+        .extremes .avg { color: var(--secondary-text-color); } /* grey, like the dashed average line */
         .value { justify-content: flex-end; white-space: nowrap; font-weight: 500; direction: ltr; }
         .trend { display: none; margin-inline-end: 2px; color: var(--secondary-text-color); --mdc-icon-size: 18px; }
         .trend.on { display: inline-flex; }
@@ -845,6 +891,7 @@ class SparklineEntitiesCard extends HTMLElement {
       const row = document.createElement("div");
       row.className = "row";
       row.tabIndex = 0; // keyboard reachable, like the built-in rows
+      row.setAttribute("role", "button"); // Enter / click opens the details dialog
       row.innerHTML = `
         <div class="icon"><ha-state-icon></ha-state-icon></div>
         <div class="info"><div class="name"></div><div class="secondary"></div></div>
@@ -897,10 +944,12 @@ class SparklineEntitiesCard extends HTMLElement {
         // new gesture: forget a previous drag whose click never came (e.g. ended by scrolling)
         r.suppressClick = false;
         r.downX = ev.clientX;
-        if (ev.pointerType !== "mouse") this._scrubAt(r, ev.clientX);
+        // a finger shows past values only once it moves sideways: a simple tap (to open the
+        // details) or the start of a vertical scroll should not flash an old value
       });
       r.graph.addEventListener("pointermove", (ev) => {
-        if (ev.pointerType !== "mouse" && r.downX !== undefined && Math.abs(ev.clientX - r.downX) > 6) {
+        if (ev.pointerType !== "mouse" && r.downX !== undefined) {
+          if (!r.suppressClick && Math.abs(ev.clientX - r.downX) <= 6) return;
           r.suppressClick = true;
         }
         this._scrubAt(r, ev.clientX);
@@ -958,17 +1007,20 @@ class SparklineEntitiesCard extends HTMLElement {
       r.secondary.textContent = this._relTime(st.last_updated);
       r.secondary.title = "";
       r.state.textContent = this._formatState(st);
+      r.row.setAttribute("aria-label", `${r.name.textContent}: ${r.state.textContent}`);
       // the current value takes the color of its threshold (normal text color otherwise)
       const current = typeof st.state === "string" && st.state.trim() !== "" ? Number(st.state) : NaN;
       const valueColor = Number.isFinite(current) ? sparklineThresholdColor(r.cfg.thresholds, current) : undefined;
       r.value.style.color = valueColor ? this._resolveColor(valueColor) : "";
 
-      const pts = this._points(r.cfg.entity);
+      const data = this._rowData(r);
+      const pts = data.pts;
       r.raw = pts;
-      r.drawn = this._downsample(pts);
+      r.drawn = data.drawn;
       r.scale = {};
+      const average = this._config.show_average ? data.average : NaN;
       r.plot.innerHTML = this._sparkline(r.drawn, r.idx, r.cfg.color || this._config.color, r.cfg.thresholds, {
-        average: this._config.show_average ? this._average(pts) : NaN,
+        average,
         scale: r.scale,
       });
       this._renderTrend(r, st, pts, current);
@@ -978,11 +1030,18 @@ class SparklineEntitiesCard extends HTMLElement {
       // minimum and maximum come from the full data, not the averaged points, and are
       // formatted like the state itself (Home Assistant's number format and precision)
       if (!r.extremes) continue; // minimum and maximum hidden
-      const range = sparklineRange(pts);
+      const range = data.range;
       if (range) {
         const fmt = (p) => this._esc(this._formatState(st, p.s));
+        // with the average line on, its value sits between maximum and minimum (same order as
+        // in the graph), rounded to the sensor's precision and formatted like the state
+        const avg = Number.isFinite(average)
+          ? `<span class="avg" title="${this._esc(sparklineT("average_title", this._lang()))}">Ø ${this._esc(
+              this._formatState(st, average.toFixed(this._precision(st)))
+            )}</span>`
+          : "";
         r.extremes.innerHTML =
-          `<span class="max">▲ ${fmt(range.maxPoint)}</span>` + `<span class="min">▼ ${fmt(range.minPoint)}</span>`;
+          `<span class="max">▲ ${fmt(range.maxPoint)}</span>` + avg + `<span class="min">▼ ${fmt(range.minPoint)}</span>`;
       } else {
         r.extremes.innerHTML = "";
       }
@@ -1096,6 +1155,37 @@ class SparklineEntitiesCard extends HTMLElement {
 
   /* ---------- average, trend, value under the pointer ---------- */
 
+  /**
+   * Prepared data of a row (points in the window, downsampled line, average, range).
+   * Rebuilt only when that sensor's history changes or when the window has slid by one step
+   * (a minute, or less on short windows: never more than one point of the drawn line);
+   * a new value of one sensor no longer reprocesses all the others. The line is extended
+   * to "now" at every redraw, which costs nothing.
+   */
+  _rowData(r) {
+    const hist = this._history && this._history[r.cfg.entity];
+    const step = Math.min(60000, (this._config.hours * HOUR_MS) / MAX_POINTS);
+    const slot = Math.floor(Date.now() / step);
+    let c = r.cache;
+    if (!c || c.hist !== hist || c.slot !== slot || c.step !== step) {
+      const pts = this._points(r.cfg.entity);
+      c = r.cache = {
+        hist,
+        slot,
+        step,
+        pts,
+        drawn: this._downsample(pts),
+        average: this._average(pts),
+        range: sparklineRange(pts),
+      };
+    }
+    const now = Date.now();
+    const last = c.drawn[c.drawn.length - 1];
+    const drawn =
+      last && Number.isFinite(last.v) && last.t < now ? [...c.drawn.slice(0, -1), { ...last, t: now }] : c.drawn;
+    return { pts: c.pts, drawn, average: c.average, range: c.range };
+  }
+
   /** Time-weighted average: every value counts for as long as it stayed valid; gaps are left out. */
   _average(pts) {
     let sum = 0;
@@ -1111,12 +1201,34 @@ class SparklineEntitiesCard extends HTMLElement {
 
   /** Recorded point at time t: the last value received at or before t (undefined before the data). */
   _pointAt(pts, t) {
-    let found;
-    for (const p of pts) {
-      if (p.t <= t) found = p;
-      else break;
+    const idx = sparklineLastIndex(pts, t, (p) => p.t);
+    return idx >= 0 ? pts[idx] : undefined;
+  }
+
+  /**
+   * Point to show under the pointer. A gap shorter than one pixel (a sensor unavailable for a
+   * few seconds) cannot be seen on the graph, so it shows the last valid value instead of
+   * flashing "unavailable"; gaps wide enough to see keep showing "unavailable".
+   */
+  _shownPointAt(pts, t, msPerPixel) {
+    const idx = sparklineLastIndex(pts, t, (p) => p.t);
+    if (idx < 0) return undefined;
+    const point = pts[idx];
+    if (Number.isFinite(point.v)) return point;
+    // inside a gap: where does it start and end?
+    let gapStart = point.t;
+    for (let k = idx; k >= 0 && !Number.isFinite(pts[k].v); k--) gapStart = pts[k].t;
+    let next;
+    for (let k = idx + 1; k < pts.length; k++) {
+      if (Number.isFinite(pts[k].v)) {
+        next = pts[k];
+        break;
+      }
     }
-    return found;
+    const gapEnd = next ? next.t : Infinity;
+    if (gapEnd - gapStart >= msPerPixel) return point; // visible gap
+    for (let k = idx; k >= 0; k--) if (Number.isFinite(pts[k].v)) return pts[k];
+    return next || point;
   }
 
   /** Recorded value at time t (NaN in a gap or before the data). */
@@ -1250,9 +1362,11 @@ class SparklineEntitiesCard extends HTMLElement {
       r.dot.style.background = this._resolveColor(sparklineThresholdColor(r.cfg.thresholds, lineValue) || base);
     }
 
-    const point = this._pointAt(r.raw, t);
+    const point = this._shownPointAt(r.raw, t, (end - start) / rect.width);
     const value = point ? point.v : NaN;
-    r.state.textContent = this._formatState(st, Number.isFinite(value) ? point.s : "unavailable");
+    r.state.textContent = !point
+      ? "—" // before the first recorded value: no data, not an unavailable sensor
+      : this._formatState(st, Number.isFinite(value) ? point.s : "unavailable");
     const color = Number.isFinite(value) ? sparklineThresholdColor(r.cfg.thresholds, value) : undefined;
     r.value.style.color = color ? this._resolveColor(color) : "";
     r.secondary.textContent = this._formatTime(t);
@@ -1283,7 +1397,8 @@ class SparklineEntitiesCard extends HTMLElement {
 
   _relTime(iso) {
     const rtf = new Intl.RelativeTimeFormat(this._lang(), { numeric: "auto" });
-    const diff = (new Date(iso).getTime() - Date.now()) / 1000;
+    // never "in 3 seconds": a browser clock slightly behind the server would show the future
+    const diff = Math.min(0, (new Date(iso).getTime() - Date.now()) / 1000);
     const units = [
       ["year", 31536000],
       ["month", 2592000],
@@ -1328,6 +1443,10 @@ class SparklineEntitiesCard extends HTMLElement {
     return false;
   }
 
+  static get version() {
+    return SPARKLINE_VERSION;
+  }
+
   static getStubConfig(hass) {
     const temps = Object.keys(hass.states)
       .filter((id) => id.startsWith("sensor.") && hass.states[id].attributes.device_class === "temperature")
@@ -1341,12 +1460,21 @@ class SparklineEntitiesCard extends HTMLElement {
   }
 }
 
-customElements.define("sparkline-entities-card", SparklineEntitiesCard);
-
-window.customCards = window.customCards || [];
-window.customCards.push({
-  type: "sparkline-entities-card",
-  name: "Sparkline Entities Card",
-  description: sparklineT("card_description", sparklineLanguage()),
-  preview: true,
-});
+const existingCard = customElements.get("sparkline-entities-card");
+if (existingCard) {
+  // the file is loaded twice (e.g. a HACS resource plus a manual one): defining again would throw
+  console.warn(
+    `Sparkline Entities Card ${SPARKLINE_VERSION} not loaded: version ${existingCard.version || "?"} ` +
+      "is already active. Remove the duplicate entry from Settings > Dashboards > Resources."
+  );
+} else {
+  customElements.define("sparkline-entities-card", SparklineEntitiesCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "sparkline-entities-card",
+    name: "Sparkline Entities Card",
+    description: sparklineT("card_description", sparklineLanguage()),
+    preview: true,
+  });
+  console.info(`%c\u{1F4C8} SPARKLINE-ENTITIES-CARD %c${SPARKLINE_VERSION}`, "font-weight:bold", "");
+}

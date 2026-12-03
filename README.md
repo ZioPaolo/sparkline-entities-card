@@ -25,14 +25,15 @@ A Home Assistant dashboard card that works like the built-in **Entities** card, 
 - **Value under the pointer**: hover any graph (or drag a finger along it) to read every row's value at that moment — all graphs share the same time axis, so rooms compare at a glance
 - Optional **color thresholds**: the graph and the current value change color with the value (e.g. blue when cold, green when comfortable, orange when warm)
 - Optional **minimum and maximum** of the period next to each graph
-- Optional **average line**: a dashed line at the time-weighted average of the period
+- Optional **average line**: a dashed line at the time-weighted average of the period, with its value (Ø) between maximum and minimum
 - Optional **trend arrow** next to the value: rising, falling or stable compared with one hour ago
 - **Live updates**: history is streamed from Home Assistant the same way the built-in history graphs do it — no polling, no missed values
 - Graph breaks where the sensor was unavailable; long histories (even hundreds of thousands of values) are averaged down to about 120 points per graph
 - Values, units and decimals formatted exactly like Home Assistant does, following your profile's number and time format
 - Graphs stay aligned across rows; min/max are hidden automatically on very narrow cards
 - Visual editor based on Home Assistant's built-in form (`getConfigForm`), with drag-and-drop reordering
-- Theme aware (light and dark), keyboard accessible (Tab, then Enter/Space opens the details)
+- Thin separators between rows, in your theme's divider color
+- Theme aware (light and dark), keyboard and screen-reader accessible (Tab, then Enter/Space opens the details; each row is read as name and value)
 - Multi-language: English, Italian, German, French, Spanish, Dutch (see [Translations](#translations))
 
 ## Installation
@@ -62,6 +63,8 @@ Or manually:
 
 When you update the file manually, change the resource URL (for example `/local/sparkline-entities-card.js?v=2`) so browsers load the new version.
 
+**Which version is running?** The browser console (F12) shows `📈 SPARKLINE-ENTITIES-CARD` followed by the version. If the card is registered twice (for example once by HACS and once manually), the console shows a warning naming both versions: remove the duplicate entry from **Resources**. If you still see an old version after updating, clear the browser cache — and the cache of any proxy in front of Home Assistant, such as Cloudflare.
+
 ## Configuration
 
 Add the card from the dashboard editor (search for "Sparkline") and use the visual editor, or use YAML:
@@ -90,7 +93,7 @@ entities:
 | `hours`         | number  | `24`      | Hours of history shown in the graphs (the editor allows 1–168). Longer periods load more data; Home Assistant keeps 10 days of history by default |
 | `color`         | string  | `primary` | Graph color: a Home Assistant color name (`red`, `blue`, `primary`…) or any CSS color (`#ff9800`, `rgb(…)`) |
 | `show_extremes` | boolean | `false`   | Minimum and maximum of the period next to the graphs (on for new cards added from the card picker) |
-| `show_average`  | boolean | `false`   | Dashed line at the time-weighted average of the period               |
+| `show_average`  | boolean | `false`   | Dashed line at the time-weighted average of the period; with `show_extremes` its value (Ø) appears between maximum and minimum |
 | `show_trend`    | boolean | `false`   | Trend arrow next to the value (see [Trend arrow](#trend-arrow))       |
 | `thresholds`    | list    |           | Color thresholds for all rows (see [Color thresholds](#color-thresholds)) |
 
@@ -187,7 +190,7 @@ entities:
 ![Value under the pointer](https://raw.githubusercontent.com/ZioPaolo/sparkline-entities-card/main/images/pointer-light.png)
 
 - **Value under the pointer**: move the mouse over any graph and every row shows its value at that same moment, with the time in place of "x minutes ago" (12 or 24 hours, as set in your profile) — all graphs share the same time axis, so you can compare rooms at a glance. On a phone, drag a finger sideways along a graph; a simple tap still opens the entity's details.
-- **Average line** (`show_average: true`): every value counts for as long as it stayed valid, so a long stable period weighs more than a few quick readings; periods when the sensor was unavailable are left out.
+- **Average line** (`show_average: true`): every value counts for as long as it stayed valid, so a long stable period weighs more than a few quick readings; periods when the sensor was unavailable are left out. With `show_extremes` on, its value is shown as **Ø** between maximum (▲) and minimum (▼) — the same order as in the graph.
 
 ### Trend arrow
 
@@ -197,7 +200,7 @@ With `show_trend: true` an arrow next to the value compares it with one hour ago
 
 The card subscribes to Home Assistant's `history/stream` WebSocket command — the same mechanism used by the built-in history graphs. Home Assistant first sends the history of the selected period, then pushes every new value as it happens. There is a single subscription per card; it is closed when the card leaves the page, re-created automatically after a reconnection, and retried after 30 seconds if it fails (for example while Home Assistant is restarting).
 
-Graphs are drawn as lightweight inline SVG, redrawn at most once per frame however fast the sensors update. Minimum, maximum and average are computed on the full data, not on the averaged points. Values are formatted by Home Assistant itself, so units, decimals and number format match the rest of your dashboard.
+Graphs are drawn as lightweight inline SVG, redrawn at most once per frame however fast the sensors update. Each row's data is prepared once and reused until that sensor sends a new value or the time window slides, so a dashboard with many fast sensors stays light even with long periods. Minimum, maximum and average are computed on the full data, not on the averaged points. Values are formatted by Home Assistant itself, so units, decimals and number format match the rest of your dashboard.
 
 ## Translations
 
@@ -239,6 +242,8 @@ The card is a single, dependency-free JavaScript file. Tests run in Node with js
 npm install --no-save jsdom@24
 node tests/card.test.js sparkline-entities-card.js
 ```
+
+Before each release, update `SPARKLINE_VERSION` at the top of the file to match the release tag.
 
 ## License
 
