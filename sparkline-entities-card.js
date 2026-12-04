@@ -748,19 +748,36 @@ class SparklineEntitiesCard extends HTMLElement {
   }
 
   // average per time bucket, to avoid drawing thousands of points
-  _downsample(pts) {
+  _downsample(pts, thresholds = []) {
+    // Up to MAX_POINTS time slices, each drawn as its average: a smooth line, sensor noise
+    // hidden. A slice's lowest or highest value is kept as well when it matters: when it is the
+    // minimum or maximum of the whole period (so the line reaches the values shown on the right)
+    // or when it falls in another color threshold (so a short dip or peak keeps its color).
     if (pts.length <= MAX_POINTS) return pts;
     const first = pts[0];
     const last = pts[pts.length - 1];
     const size = (last.t - first.t) / MAX_POINTS || 1;
+    const range = sparklineRange(pts) || {};
+    const colorOf = (v) => sparklineThresholdColor(thresholds, v);
     const out = [first];
     let bucket = -1;
     let n = 0;
     let sumV = 0;
     let sumT = 0;
+    let lo;
+    let hi;
     const flush = () => {
-      if (n) out.push({ t: sumT / n, v: sumV / n });
+      if (n) {
+        const avg = { t: sumT / n, v: sumV / n };
+        const keep = [avg];
+        const avgColor = colorOf(avg.v);
+        if (lo.v < avg.v && (lo === range.minPoint || colorOf(lo.v) !== avgColor)) keep.push(lo);
+        if (hi.v > avg.v && (hi === range.maxPoint || colorOf(hi.v) !== avgColor)) keep.push(hi);
+        if (keep.length > 1) keep.sort((a, b) => a.t - b.t);
+        out.push(...keep);
+      }
       n = sumV = sumT = 0;
+      lo = hi = undefined;
     };
     for (let i = 1; i < pts.length - 1; i++) {
       const p = pts[i];
@@ -778,11 +795,15 @@ class SparklineEntitiesCard extends HTMLElement {
       n++;
       sumV += p.v;
       sumT += p.t;
+      if (!lo || p.v < lo.v) lo = p;
+      if (!hi || p.v > hi.v) hi = p;
     }
     flush();
     out.push(last);
     return out;
   }
+
+
 
   /* ---------- rendering ---------- */
 
@@ -1174,7 +1195,7 @@ class SparklineEntitiesCard extends HTMLElement {
         slot,
         step,
         pts,
-        drawn: this._downsample(pts),
+        drawn: this._downsample(pts, r.cfg.thresholds),
         average: this._average(pts),
         range: sparklineRange(pts),
       };

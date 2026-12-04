@@ -131,7 +131,7 @@ const stateObj = (id, state, name) => ({
   ok((cucinaLine.match(/M/g) || []).length === 2, "Cucina: line breaks where it was unavailable");
   const garageLine = rows[3].querySelector(".graph svg path[stroke-width]").getAttribute("d");
   const garagePts = (garageLine.match(/[ML]/g) || []).length;
-  ok(garagePts <= 125 && garagePts > 50, `Garage: 5000 points downsampled to ${garagePts}`);
+  ok(garagePts <= 130 && garagePts > 50, `Garage: 5000 points downsampled to ${garagePts}`);
   ok([...rows[3].querySelectorAll("linearGradient[gradientUnits] stop")].every((st) => st.getAttribute("style").includes("--red-color")), "per-row color");
   const xs = [...sala.querySelector(".graph svg path[stroke-width]").getAttribute("d").matchAll(/[ML]([\d.]+),/g)].map((m) => +m[1]);
   ok(xs[0] === 0 && Math.abs(xs[xs.length - 1] - 100) < 0.01, "graph spans from window start to now");
@@ -805,6 +805,31 @@ const stateObj = (id, state, name) => ({
   RS3.processMessage({ states: { a: [{ s: "1", lu: rn2 - 9000 }, { s: "2", lu: rn2 - 8000 }, { s: "3", lu: rn2 - 100 }] } });
   const rv3 = RS3.processMessage({ states: { a: [{ s: "4", lu: rn2 }] } });
   ok(rv3.a.length === 3 && rv3.a[0].s === "2" && Math.abs(rv3.a[0].lu - (rn2 - 3600)) < 2, "stream: expired values dropped, last one kept as window start");
+
+  console.log("\nDownsampling keeps dips and peaks");
+  {
+    const t0 = Date.now() - 24 * 3600e3;
+    const base = [];
+    // a noisy sensor: steps of 0.1 going up and down every 30 seconds
+    for (let i = 0; i <= 3000; i++) base.push({ t: t0 + i * 28800, v: Math.round((17.6 + 0.3 * Math.sin(i / 300) + (i % 3 === 0 ? 0.1 : 0)) * 10) / 10, s: "x" });
+    const many = base.map((p) => ({ ...p }));
+    many[1500] = { ...many[1500], v: 17.0 }; // short dip: the minimum of the period
+    many[2200] = { ...many[2200], v: 18.6 }; // short peak: the maximum
+    const ds = card._downsample(many);
+    const vals = ds.map((p) => p.v);
+    ok(ds.length <= 126, `noise adds no points, only the two extremes (${ds.length} points)`);
+    ok(Math.min(...vals) === 17.0 && Math.max(...vals) === 18.6, "line reaches the minimum and maximum shown");
+    ok(ds.includes(many[1500]) && ds.includes(many[2200]), "extreme points keep their original data (time, text)");
+    ok(ds.every((p, i) => i === 0 || p.t >= ds[i - 1].t), "points stay in time order");
+    // a short dip into another threshold that is not the minimum of the period
+    const thr = w2.__t.sparklineThresholds ? w2.__t.sparklineThresholds([{ from: 0, color: "blue" }, { from: 17.45, color: "green" }]) : [{ from: 0, color: "blue" }, { from: 17.45, color: "green" }];
+    const dip = base.map((p) => ({ ...p, v: Math.max(p.v, 17.5) }));
+    dip[0] = { ...dip[0], v: 17.0 }; // the minimum is elsewhere (first point)
+    dip[1800] = { ...dip[1800], v: 17.4 }; // brief dip under the green threshold
+    const ds2 = card._downsample(dip, thr);
+    ok(ds2.includes(dip[1800]), "short dip into another color kept");
+    ok(card._downsample(dip, []).every((p) => p !== dip[1800]), "without thresholds that dip is smoothed (not the minimum)");
+  }
 
   console.log("\nTranslations");
   const T = w2.__t.SPARKLINE_TRANSLATIONS;
